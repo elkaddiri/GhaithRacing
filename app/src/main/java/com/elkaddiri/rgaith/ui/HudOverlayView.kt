@@ -18,6 +18,9 @@ import com.elkaddiri.rgaith.gl.CameraMode
 import com.elkaddiri.rgaith.math.MathUtil
 import com.elkaddiri.rgaith.sensors.SensorHudInfo
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.hypot
 
 /**
  * Clean desert racing HUD matching the iconic reference screenshots:
@@ -98,15 +101,29 @@ class HudOverlayView(context: Context) : View(context) {
     private val trackBarRect = RectF()
     private val trackPrevRect = RectF()
     private val trackNextRect = RectF()
+    private val steerModeToggleRect = RectF()
     private val leftSteerRect = RectF()
     private val rightSteerRect = RectF()
     private val boostBtnRect = RectF()
     private val brakeBtnRect = RectF()
+    private val wheelArcRect = RectF()
     private val tmpRect = RectF()
 
     private var showCredits = false
     private var currentCamMode: CameraMode = CameraMode.CHASE
     private var camBannerUntilMs = 0L
+
+    // Circular steering wheel (default touch control when not using sensors!)
+    private var useSteeringWheel = true
+    private var wheelCx = 0f
+    private var wheelCy = 0f
+    private var wheelRadius = 0f
+    private var wheelPointerId = -1
+    private var wheelLastTouchAngle = 0f
+    private var wheelAngleRad = 0f
+    private val maxWheelRad = 1.92f // ~110° lock each way
+    private var lastDrawMs = 0L
+
     private var activeSteer = 0f
     private var activeBoost = false
     private var activeBrake = false
@@ -123,19 +140,43 @@ class HudOverlayView(context: Context) : View(context) {
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
 
+        val nowMs = System.currentTimeMillis()
+        val dt = if (lastDrawMs == 0L) 0.016f else ((nowMs - lastDrawMs) / 1000f).coerceIn(0.001f, 0.05f)
+        lastDrawMs = nowMs
+
+        // Smooth self-centering spring return for the steering wheel when released
+        if (snap.state != RaceState.RACING) {
+            if (wheelPointerId != -1 || abs(activeSteer) > 0f) {
+                wheelPointerId = -1
+                wheelAngleRad = 0f
+                if (activeSteer != 0f) {
+                    activeSteer = 0f
+                    onSteerChanged?.invoke(0f)
+                }
+            }
+        } else if (wheelPointerId == -1 && abs(wheelAngleRad) > 0.004f) {
+            wheelAngleRad = MathUtil.lerp(wheelAngleRad, 0f, (dt * 11f).coerceAtMost(1f))
+            if (abs(wheelAngleRad) <= 0.004f) wheelAngleRad = 0f
+        }
+
         val dp = resources.displayMetrics.density
 
-        // Compute interactive zones
+        // Compute interactive zones (sized cleanly for 360dp+ portrait screens with zero overlap)
         pauseBtnRect.set(w - 58 * dp, 24 * dp, w - 16 * dp, 66 * dp)
         muteBtnRect.set(w - 108 * dp, 24 * dp, w - 66 * dp, 66 * dp)
         sensBtnRect.set(w - 170 * dp, 24 * dp, w - 116 * dp, 66 * dp)
         calBtnRect.set(16 * dp, 72 * dp, 84 * dp, 102 * dp)
         camBtnRect.set(w - 98 * dp, 72 * dp, w - 16 * dp, 102 * dp)
 
-        leftSteerRect.set(14 * dp, h - 220 * dp, 128 * dp, h - 104 * dp)
-        rightSteerRect.set(138 * dp, h - 220 * dp, 252 * dp, h - 104 * dp)
-        boostBtnRect.set(w - 120 * dp, h - 222 * dp, w - 16 * dp, h - 116 * dp)
-        brakeBtnRect.set(w - 204 * dp, h - 196 * dp, w - 130 * dp, h - 122 * dp)
+        wheelRadius = 64f * dp
+        wheelCx = 86f * dp
+        wheelCy = h - 158f * dp
+        steerModeToggleRect.set(16f * dp, h - 262f * dp, 92f * dp, h - 234f * dp)
+
+        leftSteerRect.set(14 * dp, h - 216 * dp, 82 * dp, h - 108 * dp)
+        rightSteerRect.set(92 * dp, h - 216 * dp, 160 * dp, h - 108 * dp)
+        boostBtnRect.set(w - 116 * dp, h - 218 * dp, w - 16 * dp, h - 116 * dp)
+        brakeBtnRect.set(w - 196 * dp, h - 192 * dp, w - 126 * dp, h - 122 * dp)
 
         when (snap.state) {
             RaceState.TITLE -> drawTitleOverlay(canvas, w, h, dp)
@@ -231,7 +272,7 @@ class HudOverlayView(context: Context) : View(context) {
         canvas.drawText("Developed by Mourad El kaddiri · elkaddirimourad@gmail.com", w * 0.5f, h * 0.946f, subPaint)
         subPaint.textSize = 10f * dp
         subPaint.color = Color.argb(180, 255, 224, 178)
-        canvas.drawText("com.elkaddiri.rgaith · v1.0.4", w * 0.5f, h * 0.970f, subPaint)
+        canvas.drawText("com.elkaddiri.rgaith · v1.0.5", w * 0.5f, h * 0.970f, subPaint)
         subPaint.color = Color.argb(235, 255, 224, 178)
 
         // Interactive Track Biome Selector Bar right above RACE button!
@@ -471,11 +512,27 @@ class HudOverlayView(context: Context) : View(context) {
             }
         }
 
-        // Translucent touch controls for mobile racing (always available as manual override!)
+        // Touch steering & pedal controls (circular steering wheel by default for sensor-free play!)
+        if (snap.state == RaceState.RACING || snap.state == RaceState.COUNTDOWN) {
+            // Compact toggle pill to switch between circular steering wheel (◎ مقود) and arrow keys (◀▶ أسهم)
+            fillPaint.color = Color.argb(122, 25, 12, 6)
+            canvas.drawRoundRect(steerModeToggleRect, 13f * dp, 13f * dp, fillPaint)
+            strokePaint.color = Color.argb(145, 255, 226, 178)
+            canvas.drawRoundRect(steerModeToggleRect, 13f * dp, 13f * dp, strokePaint)
+            titlePaint.textSize = 10.5f * dp
+            val togY = steerModeToggleRect.centerY() - (titlePaint.descent() + titlePaint.ascent()) * 0.5f
+            val togLabel = if (useSteeringWheel) "◀▶ أسهم" else "◎ مقود"
+            canvas.drawText(togLabel, steerModeToggleRect.centerX(), togY, titlePaint)
+        }
+
         if (snap.state == RaceState.RACING) {
-            val touchAlphaScale = if (sensorInfo.enabled) 0.55f else 1.0f
-            drawTouchButton(canvas, leftSteerRect, "◀", activeSteer < -0.1f, Color.argb((72 * touchAlphaScale).toInt(), 255, 240, 215), dp)
-            drawTouchButton(canvas, rightSteerRect, "▶", activeSteer > 0.1f, Color.argb((72 * touchAlphaScale).toInt(), 255, 240, 215), dp)
+            val touchAlphaScale = if (sensorInfo.enabled) 0.58f else 1.0f
+            if (useSteeringWheel) {
+                drawSteeringWheel(canvas, wheelCx, wheelCy, wheelRadius, wheelAngleRad, touchAlphaScale, dp)
+            } else {
+                drawTouchButton(canvas, leftSteerRect, "◀", activeSteer < -0.1f, Color.argb((72 * touchAlphaScale).toInt(), 255, 240, 215), dp)
+                drawTouchButton(canvas, rightSteerRect, "▶", activeSteer > 0.1f, Color.argb((72 * touchAlphaScale).toInt(), 255, 240, 215), dp)
+            }
             drawTouchButton(
                 canvas, boostBtnRect, "NITRO", activeBoost,
                 if (snap.isBoosting) Color.argb(175, 255, 118, 28) else Color.argb(95, 230, 88, 30), dp,
@@ -483,6 +540,120 @@ class HudOverlayView(context: Context) : View(context) {
             )
             drawTouchButton(canvas, brakeBtnRect, "BRK", activeBrake, Color.argb(75, 180, 45, 35), dp, textSizeSp = 13f)
         }
+    }
+
+    /**
+     * Tactile classic Land Rover Defender 110–inspired circular steering wheel.
+     */
+    private fun drawSteeringWheel(
+        canvas: Canvas,
+        cx: Float,
+        cy: Float,
+        radius: Float,
+        angleRad: Float,
+        alphaScale: Float,
+        dp: Float
+    ) {
+        val prevStrokeW = strokePaint.strokeWidth
+        val prevCap = strokePaint.strokeCap
+        val prevTitleColor = titlePaint.color
+
+        val aFull = (235 * alphaScale).toInt().coerceIn(40, 255)
+        val aMid = (165 * alphaScale).toInt().coerceIn(30, 255)
+        val aSoft = (95 * alphaScale).toInt().coerceIn(20, 255)
+        val grabbed = wheelPointerId != -1
+        val rimWidth = 14f * dp
+        val steerNorm = (angleRad / maxWheelRad).coerceIn(-1f, 1f)
+
+        // Subtle dark circular backdrop plate for crisp visibility against bright dunes/water
+        fillPaint.color = Color.argb((58 * alphaScale).toInt(), 18, 10, 6)
+        canvas.drawCircle(cx, cy, radius + 9f * dp, fillPaint)
+
+        // Static outer guide track & live glowing steering progress arc from 12 o'clock
+        val arcR = radius + 12f * dp
+        wheelArcRect.set(cx - arcR, cy - arcR, cx + arcR, cy + arcR)
+        strokePaint.strokeCap = Paint.Cap.ROUND
+        strokePaint.strokeWidth = 3.5f * dp
+        strokePaint.color = Color.argb((75 * alphaScale).toInt(), 255, 232, 194)
+        canvas.drawArc(wheelArcRect, -200f, 220f, false, strokePaint)
+        if (abs(steerNorm) > 0.02f) {
+            strokePaint.strokeWidth = 5f * dp
+            strokePaint.color = Color.argb((225 * alphaScale).toInt(), 255, 168, 52)
+            canvas.drawArc(wheelArcRect, -90f, steerNorm * 110f, false, strokePaint)
+        }
+
+        // Fixed top-center reference marker triangle
+        fillPaint.color = Color.argb(aFull, 255, 210, 118)
+        canvas.drawCircle(cx, cy - arcR, 3.2f * dp, fillPaint)
+
+        // Rotated wheel body
+        canvas.save()
+        canvas.rotate(Math.toDegrees(angleRad.toDouble()).toFloat(), cx, cy)
+
+        // Subtle outer rim drop shadow
+        strokePaint.strokeCap = Paint.Cap.BUTT
+        strokePaint.strokeWidth = rimWidth + 4f * dp
+        strokePaint.color = Color.argb((88 * alphaScale).toInt(), 0, 0, 0)
+        canvas.drawCircle(cx, cy + 2f * dp, radius, strokePaint)
+
+        // Thick matte charcoal leather/rubber steering rim
+        strokePaint.strokeWidth = rimWidth
+        strokePaint.color = if (grabbed) {
+            Color.argb(aFull, 44, 46, 48)
+        } else {
+            Color.argb(aFull, 28, 30, 32)
+        }
+        canvas.drawCircle(cx, cy, radius, strokePaint)
+
+        // Outer & inner metallic bevel rings
+        strokePaint.strokeWidth = 1.6f * dp
+        strokePaint.color = Color.argb(if (grabbed) aFull else aMid, 255, 226, 180)
+        canvas.drawCircle(cx, cy, radius + rimWidth * 0.5f - 1f * dp, strokePaint)
+        strokePaint.color = Color.argb(aSoft, 200, 205, 202)
+        canvas.drawCircle(cx, cy, radius - rimWidth * 0.5f + 1f * dp, strokePaint)
+
+        // Three sturdy classic Defender-style off-road spokes (left, right, bottom)
+        strokePaint.strokeCap = Paint.Cap.ROUND
+        strokePaint.strokeWidth = 12f * dp
+        strokePaint.color = Color.argb(aFull, 38, 40, 42)
+        canvas.drawLine(cx - radius + 5f * dp, cy + 4f * dp, cx + radius - 5f * dp, cy + 4f * dp, strokePaint)
+        canvas.drawLine(cx, cy + 4f * dp, cx, cy + radius - 5f * dp, strokePaint)
+
+        // Brushed aluminum spoke inlay strips
+        strokePaint.strokeWidth = 3.2f * dp
+        strokePaint.color = Color.argb(aMid, 178, 184, 180)
+        canvas.drawLine(cx - radius + 14f * dp, cy + 4f * dp, cx - 22f * dp, cy + 4f * dp, strokePaint)
+        canvas.drawLine(cx + 22f * dp, cy + 4f * dp, cx + radius - 14f * dp, cy + 4f * dp, strokePaint)
+        canvas.drawLine(cx, cy + 22f * dp, cx, cy + radius - 14f * dp, strokePaint)
+
+        // Rotating amber-red rally 12 o'clock centering stripe on top of rim
+        strokePaint.strokeCap = Paint.Cap.BUTT
+        strokePaint.strokeWidth = rimWidth + 0.5f * dp
+        strokePaint.color = Color.argb(aFull, 228, 86, 32)
+        val stripeR = radius
+        wheelArcRect.set(cx - stripeR, cy - stripeR, cx + stripeR, cy + stripeR)
+        canvas.drawArc(wheelArcRect, -96f, 12f, false, strokePaint)
+
+        // Classic Land Rover Keswick olive-green central horn boss
+        fillPaint.color = Color.argb(aFull, 34, 36, 38)
+        canvas.drawCircle(cx, cy + 2f * dp, 21f * dp, fillPaint)
+        fillPaint.color = Color.argb(aFull, 48, 86, 58)
+        canvas.drawCircle(cx, cy + 2f * dp, 16.5f * dp, fillPaint)
+        strokePaint.strokeWidth = 1.6f * dp
+        strokePaint.color = Color.argb(aMid, 228, 220, 198)
+        canvas.drawCircle(cx, cy + 2f * dp, 16.5f * dp, strokePaint)
+
+        titlePaint.textSize = 7.4f * dp
+        titlePaint.color = Color.argb(aFull, 244, 236, 214)
+        val badgeY = cy + 2f * dp - (titlePaint.descent() + titlePaint.ascent()) * 0.5f
+        canvas.drawText("GHAITH", cx, badgeY, titlePaint)
+
+        canvas.restore()
+
+        // Restore shared paints
+        strokePaint.strokeWidth = prevStrokeW
+        strokePaint.strokeCap = prevCap
+        titlePaint.color = prevTitleColor
     }
 
     private fun drawIconPill(canvas: Canvas, rect: RectF, symbol: String, dp: Float) {
@@ -630,31 +801,96 @@ class HudOverlayView(context: Context) : View(context) {
                         invalidate()
                         return true
                     }
+                    if (steerModeToggleRect.contains(x, y)) {
+                        useSteeringWheel = !useSteeringWheel
+                        wheelPointerId = -1
+                        wheelAngleRad = 0f
+                        if (activeSteer != 0f) {
+                            activeSteer = 0f
+                            onSteerChanged?.invoke(0f)
+                        }
+                        invalidate()
+                        return true
+                    }
                 }
             }
         }
 
         if (snap.state == RaceState.RACING) {
-            var newSteer = 0f
+            var newSteer = if (useSteeringWheel) activeSteer else 0f
             var newBoost = false
             var newBrake = false
+            val actionIdx = event.actionIndex
+            val actionPtrId = event.getPointerId(actionIdx)
+
+            // Handle dedicated wheel grab/release cleanly for simultaneous wheel + nitro/brake
+            if (useSteeringWheel) {
+                when (action) {
+                    MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                        if (wheelPointerId == -1) {
+                            val gx = event.getX(actionIdx)
+                            val gy = event.getY(actionIdx)
+                            if (!boostBtnRect.contains(gx, gy) && !brakeBtnRect.contains(gx, gy) &&
+                                !steerModeToggleRect.contains(gx, gy)
+                            ) {
+                                val dist = hypot(gx - wheelCx, gy - wheelCy)
+                                if (dist <= wheelRadius * 1.48f) {
+                                    wheelPointerId = actionPtrId
+                                    wheelLastTouchAngle = atan2(gy - wheelCy, gx - wheelCx)
+                                }
+                            }
+                        }
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        wheelPointerId = -1
+                        newSteer = 0f
+                    }
+                    MotionEvent.ACTION_POINTER_UP -> {
+                        if (actionPtrId == wheelPointerId) {
+                            wheelPointerId = -1
+                            newSteer = 0f
+                        }
+                    }
+                }
+            }
+
             val count = event.pointerCount
             for (i in 0 until count) {
                 val isReleased = (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL ||
-                    (action == MotionEvent.ACTION_POINTER_UP && i == event.actionIndex))
+                    (action == MotionEvent.ACTION_POINTER_UP && i == actionIdx))
                 if (isReleased) continue
+                val ptrId = event.getPointerId(i)
                 val px = event.getX(i)
                 val py = event.getY(i)
-                if (boostBtnRect.contains(px, py)) {
+
+                if (useSteeringWheel && ptrId == wheelPointerId) {
+                    val dx = px - wheelCx
+                    val dy = py - wheelCy
+                    val dist = hypot(dx, dy)
+                    if (dist >= wheelRadius * 0.22f) {
+                        val curAngle = atan2(dy, dx)
+                        val delta = MathUtil.wrapAngle(curAngle - wheelLastTouchAngle)
+                        wheelAngleRad = (wheelAngleRad + delta).coerceIn(-maxWheelRad, maxWheelRad)
+                        wheelLastTouchAngle = curAngle
+                    } else {
+                        // Smooth horizontal fallback right over the center horn boss (prevents 180° flip!)
+                        wheelAngleRad = ((dx / (wheelRadius * 0.85f)).coerceIn(-1f, 1f)) * maxWheelRad
+                    }
+                    val rawSteer = (wheelAngleRad / maxWheelRad).coerceIn(-1f, 1f)
+                    newSteer = if (abs(rawSteer) < 0.03f) 0f else rawSteer
+                } else if (boostBtnRect.contains(px, py)) {
                     newBoost = true
                 } else if (brakeBtnRect.contains(px, py)) {
                     newBrake = true
-                } else if (leftSteerRect.contains(px, py) || px < width * 0.30f) {
-                    newSteer = -1f
-                } else if (rightSteerRect.contains(px, py) || (px >= width * 0.30f && px < width * 0.62f)) {
-                    newSteer = 1f
+                } else if (!useSteeringWheel) {
+                    if (leftSteerRect.contains(px, py) || px < width * 0.28f) {
+                        newSteer = -1f
+                    } else if (rightSteerRect.contains(px, py) || (px >= width * 0.28f && px < width * 0.56f)) {
+                        newSteer = 1f
+                    }
                 }
             }
+
             if (newSteer != activeSteer) {
                 activeSteer = newSteer
                 onSteerChanged?.invoke(newSteer)
