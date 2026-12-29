@@ -1,15 +1,21 @@
 # GHAITH — غيث (3D Desert Canyon Racing)
 
 **Package:** `com.elkaddiri.rgaith`  
-**Version:** `1.0.0` (`minSdk 24` · `targetSdk 35` · OpenGL ES 3.0)
+**Version:** `1.0.1` (`minSdk 24` · `targetSdk 35` · OpenGL ES 3.0)
+
+## المطور / Developer
+- **من تطوير:** مراد الكديري
+- **Developed by:** Mourad El kaddiri
+- **Email:** [elkaddirimourad@gmail.com](mailto:elkaddirimourad@gmail.com)
+- **لفائدة:** غيث
 
 ## Download / تحميل التطبيق
-- **Android APK (جاهز للتثبيت المباشر على الهاتف — 3.2 MB):**  
-  [GHAITH-v1.0.0-debug.apk](https://github.com/elkaddiri/GhaithRacing/raw/main/releases/GHAITH-v1.0.0-debug.apk)
-- **Release APK (غير موقّع — 2.5 MB):**  
-  [GHAITH-v1.0.0-release-unsigned.apk](https://github.com/elkaddiri/GhaithRacing/raw/main/releases/GHAITH-v1.0.0-release-unsigned.apk)
-- **Google Play Bundle (AAB — 2.4 MB):**  
-  [GHAITH-v1.0.0-release.aab](https://github.com/elkaddiri/GhaithRacing/raw/main/releases/GHAITH-v1.0.0-release.aab)
+- **Android APK (جاهز للتثبيت المباشر على الهاتف — v1.0.1):**  
+  [GHAITH-v1.0.1-debug.apk](https://github.com/elkaddiri/GhaithRacing/raw/main/releases/GHAITH-v1.0.1-debug.apk)
+- **Release APK (غير موقّع — v1.0.1):**  
+  [GHAITH-v1.0.1-release-unsigned.apk](https://github.com/elkaddiri/GhaithRacing/raw/main/releases/GHAITH-v1.0.1-release-unsigned.apk)
+- **Google Play Bundle (AAB — v1.0.1):**  
+  [GHAITH-v1.0.1-release.aab](https://github.com/elkaddiri/GhaithRacing/raw/main/releases/GHAITH-v1.0.1-release.aab)
 
 3D off-road desert canyon racing game for Android featuring a classic **Land Rover Defender 110** (license plate **`2234-A-9`**), custom GLSL PBR shaders, real-time shadows, and full phone sensor gameplay.
 

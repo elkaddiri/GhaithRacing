@@ -9,4 +9,11 @@
     <string name="lbl_finish">النهاية</string>
     <string name="lbl_lap">اللفة</string>
     <string name="lbl_boost">نيترو</string>
+    <string name="dev_ar_label">من تطوير</string>
+    <string name="dev_ar_name">مراد الكديري</string>
+    <string name="dev_en_label">Developed by</string>
+    <string name="dev_en_name">Mourad El kaddiri</string>
+    <string name="dev_email">elkaddirimourad@gmail.com</string>
+    <string name="dev_for_label">لفائدة</string>
+    <string name="dev_for_name">غيث</string>
 </resources>

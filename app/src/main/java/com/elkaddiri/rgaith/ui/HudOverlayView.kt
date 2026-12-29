@@ -1,6 +1,7 @@
 package com.elkaddiri.rgaith.ui
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -8,6 +9,7 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.net.Uri
 import android.view.MotionEvent
 import android.view.View
 import com.elkaddiri.rgaith.game.HudSnapshot
@@ -84,12 +86,17 @@ class HudOverlayView(context: Context) : View(context) {
     private val sensBtnRect = RectF()
     private val calBtnRect = RectF()
     private val titleSensBtnRect = RectF()
+    private val aboutBtnRect = RectF()
+    private val creditsCardRect = RectF()
+    private val creditsCloseRect = RectF()
+    private val creditsEmailRect = RectF()
     private val leftSteerRect = RectF()
     private val rightSteerRect = RectF()
     private val boostBtnRect = RectF()
     private val brakeBtnRect = RectF()
     private val tmpRect = RectF()
 
+    private var showCredits = false
     private var activeSteer = 0f
     private var activeBoost = false
     private var activeBrake = false
@@ -160,10 +167,25 @@ class HudOverlayView(context: Context) : View(context) {
         subPaint.textSize = 14f * dp
         canvas.drawText("DESERT CANYON RACING 3D", w * 0.5f, h * 0.265f, subPaint)
 
+        // Developer info icon button top-right on title screen
+        aboutBtnRect.set(w - 58 * dp, 24 * dp, w - 16 * dp, 66 * dp)
+        fillPaint.color = Color.argb(125, 25, 12, 6)
+        canvas.drawRoundRect(aboutBtnRect, 14f * dp, 14f * dp, fillPaint)
+        strokePaint.color = Color.argb(145, 255, 228, 180)
+        canvas.drawRoundRect(aboutBtnRect, 14f * dp, 14f * dp, strokePaint)
+        titlePaint.textSize = 20f * dp
+        val iy = aboutBtnRect.centerY() - (titlePaint.descent() + titlePaint.ascent()) * 0.5f
+        canvas.drawText("i", aboutBtnRect.centerX(), iy, titlePaint)
+
+        // Subtitle credit line right beneath game tagline
+        subPaint.textSize = 11.5f * dp
+        subPaint.color = Color.argb(225, 255, 232, 192)
+        canvas.drawText("من تطوير مراد الكديري  ·  لفائدة غيث", w * 0.5f, h * 0.298f, subPaint)
+
         // Sensor status & toggle pill on title screen
         val sw = 248f * dp
         val sh = 38f * dp
-        titleSensBtnRect.set((w - sw) * 0.5f, h * 0.865f, (w + sw) * 0.5f, h * 0.865f + sh)
+        titleSensBtnRect.set((w - sw) * 0.5f, h * 0.855f, (w + sw) * 0.5f, h * 0.855f + sh)
         fillPaint.color = if (sensorInfo.enabled) Color.argb(150, 28, 118, 92) else Color.argb(130, 50, 34, 24)
         canvas.drawRoundRect(titleSensBtnRect, 19f * dp, 19f * dp, fillPaint)
         strokePaint.color = Color.argb(165, 255, 232, 190)
@@ -189,19 +211,22 @@ class HudOverlayView(context: Context) : View(context) {
         if (chips.isNotEmpty()) {
             subPaint.textSize = 10f * dp
             subPaint.color = Color.argb(200, 255, 230, 190)
-            canvas.drawText(chips.joinToString(" · "), w * 0.5f, titleSensBtnRect.bottom + 18f * dp, subPaint)
+            canvas.drawText(chips.joinToString(" · "), w * 0.5f, titleSensBtnRect.bottom + 16f * dp, subPaint)
         }
 
-        // Package badge
-        subPaint.textSize = 11f * dp
-        subPaint.color = Color.argb(190, 255, 224, 178)
-        canvas.drawText("com.elkaddiri.rgaith", w * 0.5f, h * 0.96f, subPaint)
+        // Developer & package signature footer
+        subPaint.textSize = 10.5f * dp
+        subPaint.color = Color.argb(220, 255, 228, 186)
+        canvas.drawText("Developed by Mourad El kaddiri · elkaddirimourad@gmail.com", w * 0.5f, h * 0.946f, subPaint)
+        subPaint.textSize = 10f * dp
+        subPaint.color = Color.argb(180, 255, 224, 178)
+        canvas.drawText("com.elkaddiri.rgaith · v1.0.1", w * 0.5f, h * 0.970f, subPaint)
         subPaint.color = Color.argb(235, 255, 224, 178)
 
         // Large play button
         val bw = 216f * dp
         val bh = 62f * dp
-        primaryBtnRect.set((w - bw) * 0.5f, h * 0.755f, (w + bw) * 0.5f, h * 0.755f + bh)
+        primaryBtnRect.set((w - bw) * 0.5f, h * 0.745f, (w + bw) * 0.5f, h * 0.745f + bh)
         fillPaint.shader = LinearGradient(
             primaryBtnRect.left, primaryBtnRect.top, primaryBtnRect.right, primaryBtnRect.bottom,
             Color.rgb(232, 95, 36), Color.rgb(186, 44, 24), Shader.TileMode.CLAMP
@@ -214,6 +239,75 @@ class HudOverlayView(context: Context) : View(context) {
         titlePaint.textSize = 24f * dp
         val ty = primaryBtnRect.centerY() - (titlePaint.descent() + titlePaint.ascent()) * 0.5f
         canvas.drawText("RACE", primaryBtnRect.centerX(), ty, titlePaint)
+
+        if (showCredits) {
+            drawCreditsModal(canvas, w, h, dp)
+        }
+    }
+
+    private fun drawCreditsModal(canvas: Canvas, w: Float, h: Float, dp: Float) {
+        fillPaint.color = Color.argb(185, 18, 8, 4)
+        canvas.drawRect(0f, 0f, w, h, fillPaint)
+
+        val cw = minOf(w - 40f * dp, 340f * dp)
+        val ch = 365f * dp
+        val left = (w - cw) * 0.5f
+        val top = (h - ch) * 0.5f
+        creditsCardRect.set(left, top, left + cw, top + ch)
+
+        fillPaint.color = Color.argb(238, 38, 18, 10)
+        canvas.drawRoundRect(creditsCardRect, 24f * dp, 24f * dp, fillPaint)
+        strokePaint.color = Color.argb(190, 255, 198, 120)
+        canvas.drawRoundRect(creditsCardRect, 24f * dp, 24f * dp, strokePaint)
+
+        var y = top + 46f * dp
+        titlePaint.textSize = 28f * dp
+        canvas.drawText("GHAITH · غيث", w * 0.5f, y, titlePaint)
+
+        y += 38f * dp
+        subPaint.textSize = 13f * dp
+        subPaint.color = Color.argb(210, 255, 206, 140)
+        canvas.drawText("من تطوير", w * 0.5f, y, subPaint)
+        y += 28f * dp
+        titlePaint.textSize = 22f * dp
+        canvas.drawText("مراد الكديري", w * 0.5f, y, titlePaint)
+
+        y += 36f * dp
+        subPaint.textSize = 12.5f * dp
+        subPaint.color = Color.argb(210, 255, 206, 140)
+        canvas.drawText("Developed by", w * 0.5f, y, subPaint)
+        y += 24f * dp
+        titlePaint.textSize = 20f * dp
+        canvas.drawText("Mourad El kaddiri", w * 0.5f, y, titlePaint)
+
+        y += 32f * dp
+        val ew = cw - 36f * dp
+        val eh = 34f * dp
+        creditsEmailRect.set((w - ew) * 0.5f, y - 22f * dp, (w + ew) * 0.5f, y - 22f * dp + eh)
+        fillPaint.color = Color.argb(115, 232, 95, 36)
+        canvas.drawRoundRect(creditsEmailRect, 17f * dp, 17f * dp, fillPaint)
+        subPaint.textSize = 13f * dp
+        subPaint.color = Color.WHITE
+        val ey = creditsEmailRect.centerY() - (subPaint.descent() + subPaint.ascent()) * 0.5f
+        canvas.drawText("elkaddirimourad@gmail.com", w * 0.5f, ey, subPaint)
+
+        y += 44f * dp
+        subPaint.textSize = 13f * dp
+        subPaint.color = Color.argb(210, 255, 206, 140)
+        canvas.drawText("لفائدة", w * 0.5f, y, subPaint)
+        y += 28f * dp
+        titlePaint.textSize = 22f * dp
+        canvas.drawText("غيث", w * 0.5f, y, titlePaint)
+
+        val closeW = 160f * dp
+        val closeH = 44f * dp
+        creditsCloseRect.set((w - closeW) * 0.5f, top + ch - 60f * dp, (w + closeW) * 0.5f, top + ch - 16f * dp)
+        fillPaint.color = Color.rgb(210, 78, 28)
+        canvas.drawRoundRect(creditsCloseRect, 22f * dp, 22f * dp, fillPaint)
+        titlePaint.textSize = 16f * dp
+        val cly = creditsCloseRect.centerY() - (titlePaint.descent() + titlePaint.ascent()) * 0.5f
+        canvas.drawText("CLOSE · إغلاق", creditsCloseRect.centerX(), cly, titlePaint)
+        subPaint.color = Color.argb(235, 255, 224, 178)
     }
 
     private fun drawRaceHud(canvas: Canvas, w: Float, h: Float, dp: Float) {
@@ -356,6 +450,11 @@ class HudOverlayView(context: Context) : View(context) {
         titlePaint.textSize = 22f * dp
         val ty = primaryBtnRect.centerY() - (titlePaint.descent() + titlePaint.ascent()) * 0.5f
         canvas.drawText(buttonText, primaryBtnRect.centerX(), ty, titlePaint)
+
+        subPaint.textSize = 11.5f * dp
+        subPaint.color = Color.argb(200, 255, 224, 178)
+        canvas.drawText("من تطوير مراد الكديري · لفائدة غيث", w * 0.5f, h * 0.68f, subPaint)
+        subPaint.color = Color.argb(235, 255, 224, 178)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -365,6 +464,29 @@ class HudOverlayView(context: Context) : View(context) {
             val y = event.y
             when (snap.state) {
                 RaceState.TITLE -> {
+                    if (showCredits) {
+                        if (creditsEmailRect.contains(x, y)) {
+                            try {
+                                val intent = Intent(Intent.ACTION_SENDTO).apply {
+                                    data = Uri.parse("mailto:elkaddirimourad@gmail.com")
+                                    putExtra(Intent.EXTRA_SUBJECT, "GHAITH (غيث) — Desert Canyon Racing")
+                                }
+                                context.startActivity(intent)
+                            } catch (_: Throwable) {
+                            }
+                            return true
+                        }
+                        if (creditsCloseRect.contains(x, y) || !creditsCardRect.contains(x, y)) {
+                            showCredits = false
+                            invalidate()
+                        }
+                        return true
+                    }
+                    if (aboutBtnRect.contains(x, y)) {
+                        showCredits = true
+                        invalidate()
+                        return true
+                    }
                     if (titleSensBtnRect.contains(x, y)) {
                         val en = onToggleSensors?.invoke() ?: !sensorInfo.enabled
                         sensorInfo = sensorInfo.copy(enabled = en)
