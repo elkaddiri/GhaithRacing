@@ -10,6 +10,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.elkaddiri.rgaith.audio.EngineAudio
 import com.elkaddiri.rgaith.game.GameEngine
+import com.elkaddiri.rgaith.game.RewardsManager
 import com.elkaddiri.rgaith.gl.GameRenderer
 import com.elkaddiri.rgaith.sensors.SensorController
 import com.elkaddiri.rgaith.ui.HudOverlayView
@@ -21,7 +22,8 @@ import com.elkaddiri.rgaith.ui.HudOverlayView
  * Player vehicle: Classic Land Rover Defender 110 (Plate: 2234-A-9)
  * Features full hardware sensor gameplay (Rotation Vector, Gyroscope, Accelerometer,
  * Linear Acceleration shake-to-nitro, Magnetometer compass, Proximity wave-to-boost,
- * Ambient Light dynamic sun mood, and Haptic vibration feedback).
+ * Ambient Light dynamic sun mood, and Haptic vibration feedback), circular steering wheel,
+ * 6 camera modes, 5 biomes, 12 racers & persistent trophies/achievements/rewards.
  */
 class MainActivity : AppCompatActivity() {
 
@@ -31,6 +33,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var engine: GameEngine
     private lateinit var audio: EngineAudio
     private lateinit var sensors: SensorController
+    private lateinit var rewards: RewardsManager
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -41,16 +44,47 @@ class MainActivity : AppCompatActivity() {
         engine = GameEngine()
         audio = EngineAudio()
         sensors = SensorController(this)
+        rewards = RewardsManager(this)
 
         // Hook tactile haptic events from physics to hardware vibrator
         engine.onImpact = { strength -> sensors.hapticImpact(strength) }
         engine.onWaterRumble = { sensors.hapticWaterRumble() }
         engine.onLapComplete = { sensors.hapticTap(75L) }
 
+        rewards.onAchievementUnlocked = { def ->
+            sensors.hapticTap(90L)
+            hudView.showAchievementToast(def)
+            hudView.updateRewards(rewards.getSnapshot())
+        }
+
+        engine.onPeakSpeed = { mph ->
+            rewards.recordLiveSpeed(mph)
+        }
+
+        engine.onRaceFinished = { rank, raceTimeSec, stats ->
+            val summary = rewards.recordRaceFinished(
+                rank = rank,
+                raceTimeSec = raceTimeSec,
+                stats = stats.copy(
+                    usedSensors = sensors.enabled,
+                    usedWheel = hudView.isUsingSteeringWheel()
+                )
+            )
+            sensors.hapticTap(120L)
+            hudView.updateRewards(rewards.getSnapshot(), summary)
+        }
+
         hudView = HudOverlayView(this).apply {
             onStartRace = {
                 if (sensors.enabled) sensors.calibrateZero()
+                rewards.recordTrackSelected(engine.track.type)
+                engine.bestTime = rewards.getBestTimeForTrack(engine.track.type)
                 engine.startRace()
+                updateRewards(rewards.getSnapshot())
+            }
+            onReturnToTitle = {
+                engine.returnToTitle()
+                updateRewards(rewards.getSnapshot())
             }
             onTogglePause = { engine.togglePause() }
             onToggleMute = { audio.toggleMute() }
@@ -58,19 +92,34 @@ class MainActivity : AppCompatActivity() {
             onCalibrateSensors = { sensors.calibrateZero() }
             onCycleCamera = {
                 sensors.hapticTap(20L)
-                renderer.cycleCamera()
+                val nextMode = renderer.cycleCamera()
+                rewards.recordCameraUsed(nextMode)
+                nextMode
             }
             onPrevTrack = {
                 sensors.hapticTap(20L)
-                engine.setTrackType(engine.track.type.prev())
+                val prev = engine.track.type.prev()
+                engine.setTrackType(prev)
+                engine.bestTime = rewards.getBestTimeForTrack(prev)
             }
             onNextTrack = {
                 sensors.hapticTap(20L)
-                engine.setTrackType(engine.track.type.next())
+                val next = engine.track.type.next()
+                engine.setTrackType(next)
+                engine.bestTime = rewards.getBestTimeForTrack(next)
             }
             onSteerChanged = { engine.inputSteer = it }
             onBoostChanged = { engine.inputBoost = it }
             onBrakeChanged = { engine.inputBrake = it }
+        }
+
+        // Load saved trophies & claim daily login bonus on app launch
+        val dailyBonus = rewards.claimDailyBonusIfEligible()
+        engine.bestTime = rewards.getBestTimeForTrack(engine.track.type)
+        hudView.updateRewards(rewards.getSnapshot())
+        if (dailyBonus > 0) {
+            hudView.showDailyBonusToast(dailyBonus)
+            rewards.consumeDailyBonusFlag()
         }
 
         renderer = GameRenderer(engine, audio, sensors) { snap, sInfo ->

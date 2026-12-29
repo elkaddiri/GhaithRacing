@@ -89,10 +89,21 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
     @Volatile var sensorBoost: Boolean = false
     @Volatile var ambientDaylight: Float = 0.55f
 
-    // Optional haptic event hooks (wired by MainActivity to SensorController)
+    // Optional haptic & reward event hooks (wired by MainActivity)
     var onImpact: ((Float) -> Unit)? = null
     var onWaterRumble: (() -> Unit)? = null
     var onLapComplete: (() -> Unit)? = null
+    var onRaceFinished: ((rank: Int, raceTimeSec: Float, stats: RaceStats) -> Unit)? = null
+    var onPeakSpeed: ((Int) -> Unit)? = null
+
+    // Per-race telemetry for rewards & achievements
+    private var raceOvertakes = 0
+    private var lastTrackedRank = 7
+    private var raceWaterCrossings = 0
+    private var wasInWater = false
+    private var raceBoostSec = 0f
+    private var raceMaxMph = 0
+    private var peakSpeedReported = 0
 
     var nitro: Float = 1.0f
         private set
@@ -159,6 +170,13 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
         nitro = 1.0f
         countdownTimer = 2.6f
         state = RaceState.COUNTDOWN
+        raceOvertakes = 0
+        lastTrackedRank = 7
+        raceWaterCrossings = 0
+        wasInWater = false
+        raceBoostSec = 0f
+        raceMaxMph = 0
+        peakSpeedReported = 0
         player.s = 16f
         player.lateral = 0f
         player.lap = 1
@@ -273,6 +291,14 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
 
         syncAllCarTransforms()
 
+        if (state == RaceState.RACING) {
+            val curRank = getPlayerRank()
+            if (curRank < lastTrackedRank) {
+                raceOvertakes += (lastTrackedRank - curRank)
+            }
+            lastTrackedRank = curRank
+        }
+
         // Smooth volumetric fog boost factor based on track zone
         val targetFog = track.sampleAtS(player.s).fogFactor
         currentFogBoost = MathUtil.lerp(currentFogBoost, targetFog, dt * 1.4f)
@@ -283,6 +309,10 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
         val absLat = abs(player.lateral)
         val offRoad = absLat > sample.halfWidth - 1.1f
         val isWater = sample.waterDepth > 0.08f
+        if (isWater && !wasInWater) {
+            raceWaterCrossings++
+        }
+        wasInWater = isWater
         player.inWater = isWater
         player.wetness = MathUtil.lerp(player.wetness, if (isWater) 1f else 0f, dt * (if (isWater) 2.5f else 0.14f))
         if (isWater && player.speed > 18f) {
@@ -298,8 +328,18 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
         val isBoosting = effectiveBoost && nitro > 0.02f && !effectiveBrake
         if (isBoosting) {
             nitro = (nitro - 0.34f * dt).coerceAtLeast(0f)
+            raceBoostSec += dt
         } else {
             nitro = (nitro + 0.11f * dt).coerceAtMost(1f)
+        }
+
+        val curMph = (player.speed * 2.23694f).toInt().coerceAtLeast(0)
+        if (curMph > raceMaxMph) {
+            raceMaxMph = curMph
+            if (curMph >= 118 && peakSpeedReported < 118) {
+                peakSpeedReported = curMph
+                onPeakSpeed?.invoke(curMph)
+            }
         }
 
         val maxSpeed = (if (isBoosting) 62f else 50.5f) *
@@ -389,7 +429,18 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
                     if (car.isPlayer) {
                         onLapComplete?.invoke()
                         if (bestTime == 0f || raceTime < bestTime) bestTime = raceTime
+                        val finalRank = getPlayerRank()
+                        val finalStats = RaceStats(
+                            trackType = track.type,
+                            overtakes = raceOvertakes,
+                            waterCrossings = raceWaterCrossings,
+                            boostSec = raceBoostSec,
+                            maxSpeedMph = raceMaxMph,
+                            usedSensors = false,
+                            usedWheel = false
+                        )
                         state = RaceState.FINISHED
+                        onRaceFinished?.invoke(finalRank, raceTime, finalStats)
                     } else {
                         // Ignore AI finish
                     }

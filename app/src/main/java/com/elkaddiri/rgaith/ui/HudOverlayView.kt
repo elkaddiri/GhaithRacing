@@ -12,8 +12,12 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.view.MotionEvent
 import android.view.View
+import com.elkaddiri.rgaith.game.AchievementDef
 import com.elkaddiri.rgaith.game.HudSnapshot
+import com.elkaddiri.rgaith.game.RaceRewardSummary
 import com.elkaddiri.rgaith.game.RaceState
+import com.elkaddiri.rgaith.game.RewardsManager
+import com.elkaddiri.rgaith.game.RewardsSnapshot
 import com.elkaddiri.rgaith.gl.CameraMode
 import com.elkaddiri.rgaith.math.MathUtil
 import com.elkaddiri.rgaith.sensors.SensorHudInfo
@@ -27,12 +31,13 @@ import kotlin.math.hypot
  *  - Bottom-left bold ordinal rank ("3rd", "4th", "6th")
  *  - Bottom-right crisp speedometer ("108 mph")
  *  - Top lap counter, nitro bar, live tilt sensor arc, compass readout, SENS toggle, CAL & CAM buttons
- *  - Responsive multi-touch steering + nitro/brake buttons (always available as override)
- *  - Title screen with live hardware sensor summary, countdown, pause & finish overlays
+ *  - Circular steering wheel (default for sensor-free play) with quick arrow toggle
+ *  - Persistent trophies, awards, daily login bonus, driver rank & race rewards breakdown
  */
 class HudOverlayView(context: Context) : View(context) {
 
     var onStartRace: (() -> Unit)? = null
+    var onReturnToTitle: (() -> Unit)? = null
     var onTogglePause: (() -> Unit)? = null
     var onToggleMute: (() -> Boolean)? = null
     var onToggleSensors: (() -> Boolean)? = null
@@ -98,6 +103,13 @@ class HudOverlayView(context: Context) : View(context) {
     private val creditsCardRect = RectF()
     private val creditsCloseRect = RectF()
     private val creditsEmailRect = RectF()
+    private val rewardsBtnRect = RectF()
+    private val rewardsCardRect = RectF()
+    private val rewardsCloseRect = RectF()
+    private val rewardsPrevRect = RectF()
+    private val rewardsNextRect = RectF()
+    private val finishRewardsBtnRect = RectF()
+    private val finishTitleBtnRect = RectF()
     private val trackBarRect = RectF()
     private val trackPrevRect = RectF()
     private val trackNextRect = RectF()
@@ -110,6 +122,13 @@ class HudOverlayView(context: Context) : View(context) {
     private val tmpRect = RectF()
 
     private var showCredits = false
+    private var showRewardsModal = false
+    private var rewardsPage = 0
+    private var rewardsSnap = RewardsSnapshot()
+    private var lastRaceSummary: RaceRewardSummary? = null
+    private var rewardToastText: String? = null
+    private var rewardToastUntilMs = 0L
+
     private var currentCamMode: CameraMode = CameraMode.CHASE
     private var camBannerUntilMs = 0L
 
@@ -128,10 +147,32 @@ class HudOverlayView(context: Context) : View(context) {
     private var activeBoost = false
     private var activeBrake = false
 
+    fun isUsingSteeringWheel(): Boolean = useSteeringWheel
+
     fun updateSnapshot(newSnap: HudSnapshot, newSensors: SensorHudInfo = sensorInfo) {
         snap = newSnap
         sensorInfo = newSensors
         postInvalidateOnAnimation()
+    }
+
+    fun updateRewards(newRewards: RewardsSnapshot, summary: RaceRewardSummary? = lastRaceSummary) {
+        rewardsSnap = newRewards
+        lastRaceSummary = summary
+        postInvalidateOnAnimation()
+    }
+
+    fun showAchievementToast(def: AchievementDef) {
+        rewardToastText = "${def.icon} استحقاق جديد: ${def.titleAr} (+${def.coinReward})"
+        rewardToastUntilMs = System.currentTimeMillis() + 3400L
+        postInvalidateOnAnimation()
+    }
+
+    fun showDailyBonusToast(coins: Int) {
+        if (coins > 0) {
+            rewardToastText = "🎁 مكافأة الدخول اليومي: +$coins عملة"
+            rewardToastUntilMs = System.currentTimeMillis() + 4200L
+            postInvalidateOnAnimation()
+        }
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -191,13 +232,17 @@ class HudOverlayView(context: Context) : View(context) {
             }
             RaceState.FINISHED -> {
                 drawRaceHud(canvas, w, h, dp)
-                drawModal(
-                    canvas, w, h, dp,
-                    "${MathUtil.ordinal(snap.rank)} PLACE",
-                    "RACE AGAIN",
-                    "Time: ${formatTime(snap.raceTimeSec)}"
-                )
+                if (showRewardsModal) {
+                    drawRewardsModal(canvas, w, h, dp)
+                } else {
+                    drawFinishModal(canvas, w, h, dp)
+                }
             }
+        }
+
+        // Golden floating toast banner (daily login bonus / mid-race unlocked achievement!)
+        if (!showRewardsModal && !showCredits) {
+            drawRewardToast(canvas, w, h, dp)
         }
     }
 
@@ -209,6 +254,17 @@ class HudOverlayView(context: Context) : View(context) {
         )
         canvas.drawRect(0f, 0f, w, h * 0.45f, fillPaint)
         fillPaint.shader = null
+
+        // Top-left Rewards / Trophies & Coins pill
+        rewardsBtnRect.set(16f * dp, 24f * dp, 168f * dp, 66f * dp)
+        fillPaint.color = Color.argb(145, 42, 24, 8)
+        canvas.drawRoundRect(rewardsBtnRect, 14f * dp, 14f * dp, fillPaint)
+        strokePaint.color = Color.argb(180, 255, 206, 98)
+        canvas.drawRoundRect(rewardsBtnRect, 14f * dp, 14f * dp, strokePaint)
+        titlePaint.textSize = 12.5f * dp
+        val rLabel = "🏆 ${rewardsSnap.totalCoins} · ${rewardsSnap.unlockedIds.size}/${RewardsManager.ACHIEVEMENTS.size}"
+        val ry = rewardsBtnRect.centerY() - (titlePaint.descent() + titlePaint.ascent()) * 0.5f
+        canvas.drawText(rLabel, rewardsBtnRect.centerX(), ry, titlePaint)
 
         titlePaint.textSize = 54f * dp
         canvas.drawText("GHAITH", w * 0.5f, h * 0.18f, titlePaint)
@@ -272,7 +328,7 @@ class HudOverlayView(context: Context) : View(context) {
         canvas.drawText("Developed by Mourad El kaddiri · elkaddirimourad@gmail.com", w * 0.5f, h * 0.946f, subPaint)
         subPaint.textSize = 10f * dp
         subPaint.color = Color.argb(180, 255, 224, 178)
-        canvas.drawText("com.elkaddiri.rgaith · v1.0.5", w * 0.5f, h * 0.970f, subPaint)
+        canvas.drawText("com.elkaddiri.rgaith · v1.0.6", w * 0.5f, h * 0.970f, subPaint)
         subPaint.color = Color.argb(235, 255, 224, 178)
 
         // Interactive Track Biome Selector Bar right above RACE button!
@@ -323,6 +379,8 @@ class HudOverlayView(context: Context) : View(context) {
 
         if (showCredits) {
             drawCreditsModal(canvas, w, h, dp)
+        } else if (showRewardsModal) {
+            drawRewardsModal(canvas, w, h, dp)
         }
     }
 
@@ -714,6 +772,296 @@ class HudOverlayView(context: Context) : View(context) {
         subPaint.color = Color.argb(235, 255, 224, 178)
     }
 
+    private fun drawRewardToast(canvas: Canvas, w: Float, h: Float, dp: Float) {
+        val text = rewardToastText ?: return
+        val remainMs = rewardToastUntilMs - System.currentTimeMillis()
+        if (remainMs <= 0L) {
+            rewardToastText = null
+            return
+        }
+        val alphaFrac = (remainMs / 550f).coerceIn(0f, 1f)
+        val prevTitleCol = titlePaint.color
+        titlePaint.textSize = 13f * dp
+        val tw = titlePaint.measureText(text)
+        val bw = (tw + 38f * dp).coerceIn(190f * dp, w - 28f * dp)
+        val bh = 38f * dp
+        val by = if (snap.state == RaceState.TITLE) h * 0.325f else h * 0.255f
+        tmpRect.set((w - bw) * 0.5f, by, (w + bw) * 0.5f, by + bh)
+        fillPaint.color = Color.argb((210 * alphaFrac).toInt(), 58, 34, 8)
+        canvas.drawRoundRect(tmpRect, 19f * dp, 19f * dp, fillPaint)
+        strokePaint.color = Color.argb((220 * alphaFrac).toInt(), 255, 206, 78)
+        canvas.drawRoundRect(tmpRect, 19f * dp, 19f * dp, strokePaint)
+        titlePaint.color = Color.argb((255 * alphaFrac).toInt(), 255, 238, 176)
+        val ty = tmpRect.centerY() - (titlePaint.descent() + titlePaint.ascent()) * 0.5f
+        canvas.drawText(text, tmpRect.centerX(), ty, titlePaint)
+        titlePaint.color = prevTitleCol
+    }
+
+    private fun drawFinishModal(canvas: Canvas, w: Float, h: Float, dp: Float) {
+        fillPaint.color = Color.argb(175, 18, 8, 4)
+        canvas.drawRect(0f, 0f, w, h, fillPaint)
+
+        val summary = lastRaceSummary
+        val medal = summary?.medal ?: when (snap.rank) {
+            1 -> "🥇"; 2 -> "🥈"; 3 -> "🥉"; else -> "🏁"
+        }
+
+        val cw = minOf(w - 32f * dp, 344f * dp)
+        val hasNewAch = (summary?.newlyUnlocked?.isNotEmpty() == true)
+        val ch = (if (hasNewAch) 458f else 412f) * dp
+        val left = (w - cw) * 0.5f
+        val top = (h - ch) * 0.5f
+        tmpRect.set(left, top, left + cw, top + ch)
+
+        fillPaint.color = Color.argb(236, 36, 17, 8)
+        canvas.drawRoundRect(tmpRect, 24f * dp, 24f * dp, fillPaint)
+        strokePaint.color = Color.argb(200, 255, 204, 102)
+        canvas.drawRoundRect(tmpRect, 24f * dp, 24f * dp, strokePaint)
+
+        var y = top + 46f * dp
+        titlePaint.textSize = 32f * dp
+        canvas.drawText("$medal  ${MathUtil.ordinal(snap.rank)} PLACE", w * 0.5f, y, titlePaint)
+
+        y += 26f * dp
+        subPaint.textSize = 14.5f * dp
+        val timeLine = if (summary?.isNewRecord == true) {
+            "${formatTime(snap.raceTimeSec)}  ·  ★ رقم قياسي جديد!"
+        } else {
+            "الوقت: ${formatTime(snap.raceTimeSec)}  ·  ${snap.trackType.labelAr}"
+        }
+        subPaint.color = if (summary?.isNewRecord == true) Color.rgb(255, 214, 96) else Color.argb(230, 255, 224, 178)
+        canvas.drawText(timeLine, w * 0.5f, y, subPaint)
+
+        if (summary != null) {
+            y += 18f * dp
+            val rowLeft = left + 22f * dp
+            val rowRight = left + cw - 22f * dp
+            val rowBgTop = y
+            val rowCount = if (summary.achievementBonus > 0) 4 else 3
+            val rowBgBottom = rowBgTop + (rowCount * 24f + 46f) * dp
+            tmpRect.set(rowLeft, rowBgTop, rowRight, rowBgBottom)
+            fillPaint.color = Color.argb(120, 18, 9, 4)
+            canvas.drawRoundRect(tmpRect, 14f * dp, 14f * dp, fillPaint)
+
+            val prevAlign = labelPaint.textAlign
+            var ry = rowBgTop + 22f * dp
+            fun drawRow(label: String, valStr: String, col: Int = Color.argb(235, 255, 232, 190)) {
+                labelPaint.textSize = 12.5f * dp
+                labelPaint.color = col
+                labelPaint.textAlign = Paint.Align.RIGHT
+                canvas.drawText(label, rowRight - 14f * dp, ry, labelPaint)
+                labelPaint.textAlign = Paint.Align.LEFT
+                canvas.drawText(valStr, rowLeft + 14f * dp, ry, labelPaint)
+                ry += 23f * dp
+            }
+
+            drawRow("جائزة المركز", "+${summary.positionPrize}")
+            val perfSum = summary.overtakeBonus + summary.waterBonus + summary.recordBonus
+            drawRow("مكافأة الأداء والتجاوز", "+$perfSum")
+            drawRow("مكافأة التحكم", "+${summary.controlBonus}")
+            if (summary.achievementBonus > 0) {
+                drawRow("استحقاقات جديدة (${summary.newlyUnlocked.size})", "+${summary.achievementBonus}", Color.rgb(255, 214, 96))
+            }
+
+            ry += 6f * dp
+            titlePaint.textSize = 18.5f * dp
+            val prevTC = titlePaint.color
+            titlePaint.color = Color.rgb(255, 212, 86)
+            canvas.drawText("المكافأة الإجمالية: +${summary.totalEarned} 🪙", w * 0.5f, ry, titlePaint)
+            titlePaint.color = prevTC
+            labelPaint.textAlign = prevAlign
+            labelPaint.color = Color.argb(235, 255, 240, 215)
+
+            y = rowBgBottom + 18f * dp
+            if (hasNewAch) {
+                val badges = summary.newlyUnlocked.take(2).joinToString("  ·  ") { "${it.icon} ${it.titleAr}" }
+                subPaint.textSize = 12f * dp
+                subPaint.color = Color.rgb(142, 240, 178)
+                canvas.drawText("تم فتح: $badges", w * 0.5f, y + 6f * dp, subPaint)
+                y += 30f * dp
+            }
+
+            subPaint.textSize = 11.5f * dp
+            subPaint.color = Color.argb(225, 255, 224, 178)
+            canvas.drawText("رصيدك: ${summary.newTotalCoins} 🪙  ·  ${summary.driverRank.titleAr}", w * 0.5f, y + 6f * dp, subPaint)
+            y += 26f * dp
+        } else {
+            y += 96f * dp
+        }
+
+        // Primary RACE AGAIN button
+        val bw = cw - 48f * dp
+        val bh = 50f * dp
+        primaryBtnRect.set((w - bw) * 0.5f, y, (w + bw) * 0.5f, y + bh)
+        fillPaint.color = Color.rgb(220, 82, 30)
+        canvas.drawRoundRect(primaryBtnRect, 25f * dp, 25f * dp, fillPaint)
+        strokePaint.color = Color.argb(190, 255, 225, 175)
+        canvas.drawRoundRect(primaryBtnRect, 25f * dp, 25f * dp, strokePaint)
+        titlePaint.textSize = 19f * dp
+        val pty = primaryBtnRect.centerY() - (titlePaint.descent() + titlePaint.ascent()) * 0.5f
+        canvas.drawText("RACE AGAIN · سباق جديد", primaryBtnRect.centerX(), pty, titlePaint)
+
+        // Secondary row: Trophies button + Home button
+        val sy = primaryBtnRect.bottom + 10f * dp
+        val halfW = (bw - 10f * dp) * 0.5f
+        finishRewardsBtnRect.set(primaryBtnRect.left, sy, primaryBtnRect.left + halfW, sy + 40f * dp)
+        finishTitleBtnRect.set(finishRewardsBtnRect.right + 10f * dp, sy, primaryBtnRect.right, sy + 40f * dp)
+
+        fillPaint.color = Color.argb(195, 76, 48, 12)
+        canvas.drawRoundRect(finishRewardsBtnRect, 20f * dp, 20f * dp, fillPaint)
+        strokePaint.color = Color.argb(180, 255, 206, 98)
+        canvas.drawRoundRect(finishRewardsBtnRect, 20f * dp, 20f * dp, strokePaint)
+        titlePaint.textSize = 13.5f * dp
+        val fry = finishRewardsBtnRect.centerY() - (titlePaint.descent() + titlePaint.ascent()) * 0.5f
+        canvas.drawText("🏆 الجوائز", finishRewardsBtnRect.centerX(), fry, titlePaint)
+
+        fillPaint.color = Color.argb(165, 42, 24, 14)
+        canvas.drawRoundRect(finishTitleBtnRect, 20f * dp, 20f * dp, fillPaint)
+        strokePaint.color = Color.argb(145, 255, 225, 175)
+        canvas.drawRoundRect(finishTitleBtnRect, 20f * dp, 20f * dp, strokePaint)
+        val fhy = finishTitleBtnRect.centerY() - (titlePaint.descent() + titlePaint.ascent()) * 0.5f
+        canvas.drawText("الرئيسية", finishTitleBtnRect.centerX(), fhy, titlePaint)
+
+        subPaint.textSize = 10.5f * dp
+        subPaint.color = Color.argb(195, 255, 224, 178)
+        canvas.drawText("من تطوير مراد الكديري · لفائدة غيث", w * 0.5f, top + ch - 14f * dp, subPaint)
+        subPaint.color = Color.argb(235, 255, 224, 178)
+    }
+
+    private fun drawRewardsModal(canvas: Canvas, w: Float, h: Float, dp: Float) {
+        fillPaint.color = Color.argb(195, 16, 7, 3)
+        canvas.drawRect(0f, 0f, w, h, fillPaint)
+
+        val cw = minOf(w - 24f * dp, 360f * dp)
+        val ch = minOf(h - 48f * dp, 560f * dp)
+        val left = (w - cw) * 0.5f
+        val top = (h - ch) * 0.5f
+        rewardsCardRect.set(left, top, left + cw, top + ch)
+
+        fillPaint.color = Color.argb(242, 34, 17, 8)
+        canvas.drawRoundRect(rewardsCardRect, 24f * dp, 24f * dp, fillPaint)
+        strokePaint.color = Color.argb(200, 255, 206, 98)
+        canvas.drawRoundRect(rewardsCardRect, 24f * dp, 24f * dp, strokePaint)
+
+        var y = top + 36f * dp
+        titlePaint.textSize = 22f * dp
+        canvas.drawText("🏆 الجوائز والاستحقاقات", w * 0.5f, y, titlePaint)
+
+        // Driver Rank & Coin Balance Banner
+        val rank = rewardsSnap.driverRank
+        y += 24f * dp
+        subPaint.textSize = 13f * dp
+        subPaint.color = Color.rgb(255, 214, 96)
+        canvas.drawText(
+            "${rank.titleAr} · ${rank.titleEn}   |   ${rewardsSnap.totalCoins} 🪙",
+            w * 0.5f, y, subPaint
+        )
+
+        // Progress bar toward next rank
+        y += 10f * dp
+        val pbW = cw - 44f * dp
+        val pbH = 7f * dp
+        val pbX = left + 22f * dp
+        tmpRect.set(pbX, y, pbX + pbW, y + pbH)
+        fillPaint.color = Color.argb(120, 14, 7, 3)
+        canvas.drawRoundRect(tmpRect, 4f * dp, 4f * dp, fillPaint)
+        val frac = if (rank.nextCoins == null) 1f else {
+            ((rewardsSnap.totalCoins - rank.minCoins).toFloat() / (rank.nextCoins - rank.minCoins).coerceAtLeast(1)).coerceIn(0f, 1f)
+        }
+        tmpRect.set(pbX, y, pbX + pbW * frac, y + pbH)
+        fillPaint.color = Color.rgb(255, 192, 54)
+        canvas.drawRoundRect(tmpRect, 4f * dp, 4f * dp, fillPaint)
+
+        // Compact Stats Strip
+        y += 24f * dp
+        subPaint.textSize = 11f * dp
+        subPaint.color = Color.argb(228, 255, 232, 194)
+        val statLine = "فوز ${rewardsSnap.totalWins} · سباق ${rewardsSnap.totalRaces} · ${rewardsSnap.maxSpeedMph} mph · 🥇${rewardsSnap.goldMedals} 🥈${rewardsSnap.silverMedals} 🥉${rewardsSnap.bronzeMedals}"
+        canvas.drawText(statLine, w * 0.5f, y, subPaint)
+
+        // Paginated 12 Achievements (6 per page!)
+        val perPage = 6
+        val totalPages = (RewardsManager.ACHIEVEMENTS.size + perPage - 1) / perPage
+        rewardsPage = rewardsPage.coerceIn(0, totalPages - 1)
+        val startIdx = rewardsPage * perPage
+        val items = RewardsManager.ACHIEVEMENTS.subList(
+            startIdx,
+            minOf(startIdx + perPage, RewardsManager.ACHIEVEMENTS.size)
+        )
+
+        y += 14f * dp
+        val availH = (top + ch - 114f * dp) - y
+        val rowGap = 6f * dp
+        val rowH = ((availH - rowGap * (perPage - 1)) / perPage).coerceIn(42f * dp, 56f * dp)
+        val prevAlign = labelPaint.textAlign
+        val prevTitleCol = titlePaint.color
+
+        for (def in items) {
+            val unlocked = rewardsSnap.unlockedIds.contains(def.id)
+            tmpRect.set(left + 16f * dp, y, left + cw - 16f * dp, y + rowH)
+            fillPaint.color = if (unlocked) Color.argb(150, 32, 74, 48) else Color.argb(105, 18, 10, 6)
+            canvas.drawRoundRect(tmpRect, 12f * dp, 12f * dp, fillPaint)
+            strokePaint.color = if (unlocked) Color.argb(180, 120, 232, 152) else Color.argb(75, 255, 224, 178)
+            canvas.drawRoundRect(tmpRect, 12f * dp, 12f * dp, strokePaint)
+
+            // Icon on right for Arabic RTL flow
+            titlePaint.textSize = 20f * dp
+            titlePaint.color = if (unlocked) Color.WHITE else Color.argb(130, 220, 205, 185)
+            val iconY = tmpRect.centerY() - (titlePaint.descent() + titlePaint.ascent()) * 0.5f
+            canvas.drawText(if (unlocked) def.icon else "🔒", tmpRect.right - 26f * dp, iconY, titlePaint)
+
+            // Title & short description
+            labelPaint.textAlign = Paint.Align.RIGHT
+            labelPaint.textSize = 12.5f * dp
+            labelPaint.color = if (unlocked) Color.WHITE else Color.argb(190, 226, 206, 176)
+            canvas.drawText(def.titleAr, tmpRect.right - 50f * dp, tmpRect.top + rowH * 0.42f, labelPaint)
+            labelPaint.textSize = 10f * dp
+            labelPaint.color = if (unlocked) Color.argb(220, 198, 246, 212) else Color.argb(150, 220, 196, 166)
+            canvas.drawText(def.descAr, tmpRect.right - 50f * dp, tmpRect.top + rowH * 0.78f, labelPaint)
+
+            // Coin reward badge on left
+            labelPaint.textAlign = Paint.Align.LEFT
+            labelPaint.textSize = 11.5f * dp
+            labelPaint.color = if (unlocked) Color.rgb(142, 244, 176) else Color.rgb(255, 208, 92)
+            val badgeTxt = if (unlocked) "✓ +${def.coinReward}" else "+${def.coinReward} 🪙"
+            canvas.drawText(badgeTxt, tmpRect.left + 12f * dp, tmpRect.centerY() + 4f * dp, labelPaint)
+
+            y += rowH + rowGap
+        }
+        labelPaint.textAlign = prevAlign
+        labelPaint.color = Color.argb(235, 255, 240, 215)
+        titlePaint.color = prevTitleCol
+
+        // Pagination row
+        val pagY = top + ch - 96f * dp
+        val pagW = 86f * dp
+        rewardsPrevRect.set(left + 20f * dp, pagY, left + 20f * dp + pagW, pagY + 34f * dp)
+        rewardsNextRect.set(left + cw - 20f * dp - pagW, pagY, left + cw - 20f * dp, pagY + 34f * dp)
+
+        fillPaint.color = if (rewardsPage > 0) Color.argb(160, 74, 42, 16) else Color.argb(65, 30, 18, 10)
+        canvas.drawRoundRect(rewardsPrevRect, 17f * dp, 17f * dp, fillPaint)
+        fillPaint.color = if (rewardsPage < totalPages - 1) Color.argb(160, 74, 42, 16) else Color.argb(65, 30, 18, 10)
+        canvas.drawRoundRect(rewardsNextRect, 17f * dp, 17f * dp, fillPaint)
+
+        titlePaint.textSize = 12f * dp
+        val pgy = rewardsPrevRect.centerY() - (titlePaint.descent() + titlePaint.ascent()) * 0.5f
+        canvas.drawText("◀ السابق", rewardsPrevRect.centerX(), pgy, titlePaint)
+        canvas.drawText("التالي ▶", rewardsNextRect.centerX(), pgy, titlePaint)
+        subPaint.textSize = 12f * dp
+        subPaint.color = Color.argb(225, 255, 224, 178)
+        canvas.drawText("${rewardsPage + 1} / $totalPages  (${rewardsSnap.unlockedIds.size}/${RewardsManager.ACHIEVEMENTS.size})", w * 0.5f, pgy, subPaint)
+
+        // Close button
+        val closeW = 176f * dp
+        val closeH = 42f * dp
+        rewardsCloseRect.set((w - closeW) * 0.5f, top + ch - 12f * dp - closeH, (w + closeW) * 0.5f, top + ch - 12f * dp)
+        fillPaint.color = Color.rgb(210, 78, 28)
+        canvas.drawRoundRect(rewardsCloseRect, 21f * dp, 21f * dp, fillPaint)
+        titlePaint.textSize = 15.5f * dp
+        val cly = rewardsCloseRect.centerY() - (titlePaint.descent() + titlePaint.ascent()) * 0.5f
+        canvas.drawText("CLOSE · إغلاق", rewardsCloseRect.centerX(), cly, titlePaint)
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val action = event.actionMasked
         if (action == MotionEvent.ACTION_DOWN) {
@@ -721,6 +1069,10 @@ class HudOverlayView(context: Context) : View(context) {
             val y = event.y
             when (snap.state) {
                 RaceState.TITLE -> {
+                    if (showRewardsModal) {
+                        handleRewardsModalTouch(x, y)
+                        return true
+                    }
                     if (showCredits) {
                         if (creditsEmailRect.contains(x, y)) {
                             try {
@@ -737,6 +1089,11 @@ class HudOverlayView(context: Context) : View(context) {
                             showCredits = false
                             invalidate()
                         }
+                        return true
+                    }
+                    if (rewardsBtnRect.contains(x, y)) {
+                        showRewardsModal = true
+                        invalidate()
                         return true
                     }
                     if (aboutBtnRect.contains(x, y)) {
@@ -764,8 +1121,21 @@ class HudOverlayView(context: Context) : View(context) {
                     }
                 }
                 RaceState.FINISHED -> {
+                    if (showRewardsModal) {
+                        handleRewardsModalTouch(x, y)
+                        return true
+                    }
                     if (primaryBtnRect.contains(x, y)) {
                         onStartRace?.invoke()
+                        return true
+                    }
+                    if (finishRewardsBtnRect.contains(x, y)) {
+                        showRewardsModal = true
+                        invalidate()
+                        return true
+                    }
+                    if (finishTitleBtnRect.contains(x, y)) {
+                        onReturnToTitle?.invoke()
                         return true
                     }
                 }
@@ -907,6 +1277,24 @@ class HudOverlayView(context: Context) : View(context) {
             return true
         }
         return true
+    }
+
+    private fun handleRewardsModalTouch(x: Float, y: Float) {
+        val totalPages = (RewardsManager.ACHIEVEMENTS.size + 5) / 6
+        when {
+            rewardsPrevRect.contains(x, y) && rewardsPage > 0 -> {
+                rewardsPage--
+                invalidate()
+            }
+            rewardsNextRect.contains(x, y) && rewardsPage < totalPages - 1 -> {
+                rewardsPage++
+                invalidate()
+            }
+            rewardsCloseRect.contains(x, y) || !rewardsCardRect.contains(x, y) -> {
+                showRewardsModal = false
+                invalidate()
+            }
+        }
     }
 
     private fun compassCardinal(deg: Int): String = when (((deg % 360) + 360) % 360) {
