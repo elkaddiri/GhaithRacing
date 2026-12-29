@@ -27,6 +27,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var glView: GLSurfaceView
     private lateinit var hudView: HudOverlayView
+    private lateinit var renderer: GameRenderer
     private lateinit var engine: GameEngine
     private lateinit var audio: EngineAudio
     private lateinit var sensors: SensorController
@@ -55,6 +56,10 @@ class MainActivity : AppCompatActivity() {
             onToggleMute = { audio.toggleMute() }
             onToggleSensors = { sensors.toggleEnabled() }
             onCalibrateSensors = { sensors.calibrateZero() }
+            onCycleCamera = {
+                sensors.hapticTap(20L)
+                renderer.cycleCamera()
+            }
             onPrevTrack = {
                 sensors.hapticTap(20L)
                 engine.setTrackType(engine.track.type.prev())
@@ -68,13 +73,15 @@ class MainActivity : AppCompatActivity() {
             onBrakeChanged = { engine.inputBrake = it }
         }
 
+        renderer = GameRenderer(engine, audio, sensors) { snap, sInfo ->
+            hudView.updateSnapshot(snap, sInfo)
+        }
+
         glView = GLSurfaceView(this).apply {
             setEGLContextClientVersion(3)
             setEGLConfigChooser(8, 8, 8, 8, 24, 0)
             preserveEGLContextOnPause = true
-            setRenderer(GameRenderer(engine, audio, sensors) { snap, sInfo ->
-                hudView.updateSnapshot(snap, sInfo)
-            })
+            setRenderer(renderer)
             renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
         }
 

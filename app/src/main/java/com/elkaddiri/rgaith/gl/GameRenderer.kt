@@ -21,6 +21,23 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
+ * Six distinct racing camera angles & cinematic shots for GHAITH (غيث).
+ */
+enum class CameraMode(val labelAr: String, val labelEn: String) {
+    CHASE("مطاردة", "CHASE"),
+    FAR_CHASE("بعيدة", "WIDE"),
+    HOOD("غطاء المحرك", "HOOD"),
+    BUMPER("أرضية سريعة", "LOW"),
+    WHEEL("جانبية", "SIDE"),
+    CINEMATIC("سينمائية", "DRONE");
+
+    fun next(): CameraMode {
+        val all = values()
+        return all[(ordinal + 1) % all.size]
+    }
+}
+
+/**
  * Photorealistic OpenGL ES 3.0 multi-pass renderer:
  *  - Pass 1: 2048x2048 directional depth shadow map (3x3 PCF soft shadows under cars, wheels, cliffs & arches)
  *  - Pass 2: Offscreen HDR linear PBR pass (Rayleigh/Mie sky, Cook-Torrance GGX terrain & cars,
@@ -33,6 +50,19 @@ class GameRenderer(
     private val sensors: SensorController,
     private val onHudUpdate: (HudSnapshot, SensorHudInfo) -> Unit
 ) : GLSurfaceView.Renderer {
+
+    @Volatile
+    var cameraMode: CameraMode = CameraMode.CHASE
+
+    @Volatile
+    private var snapCameraNextFrame = false
+
+    fun cycleCamera(): CameraMode {
+        val nextMode = cameraMode.next()
+        cameraMode = nextMode
+        snapCameraNextFrame = true
+        return nextMode
+    }
 
     private lateinit var shadowShader: ShaderProgram
     private lateinit var skyShader: ShaderProgram
@@ -93,6 +123,7 @@ class GameRenderer(
     private var camTarget = Vec3(0f, 2f, 10f)
     private var camFov = 58f
     private var camRoll = 0f
+    private var lastCinematicShot = -1
     private var boostSmooth = 0f
     private var builtTrackType: TrackType = engine.track.type
     private var screenWidth = 1080
@@ -273,20 +304,33 @@ class GameRenderer(
             isActive = (engine.state == RaceState.RACING || engine.state == RaceState.COUNTDOWN)
         )
 
-        // Cinematic chase camera with dynamic FOV, subtle banking on turns & suspension feel
+        // Multi-angle camera system with dynamic FOV, subtle banking & suspension feel
         val speedNorm = (p.speed / 58f).coerceIn(0f, 1.15f)
-        val targetFov = 56f + speedNorm * 6f + boostSmooth * 10f
-        camFov = MathUtil.lerp(camFov, targetFov, dt * 6f)
-        val aspect = screenWidth.toFloat() / screenHeight.toFloat()
-        Matrix.perspectiveM(projMat, 0, camFov, aspect, 0.35f, 1300f)
+        val activeMode = cameraMode
+        val modeFovOffset = when (activeMode) {
+            CameraMode.CHASE -> 0f
+            CameraMode.FAR_CHASE -> 5f
+            CameraMode.HOOD -> 6f
+            CameraMode.BUMPER -> 10f
+            CameraMode.WHEEL -> 2f
+            CameraMode.CINEMATIC -> 1f
+        }
+        val targetFov = 56f + modeFovOffset + speedNorm * 6.5f + boostSmooth * 10f
 
+        val aspect = screenWidth.toFloat() / screenHeight.toFloat()
         val forwardX = sin(p.yaw)
         val forwardZ = cos(p.yaw)
         val rightX = cos(p.yaw)
         val rightZ = -sin(p.yaw)
+        val totalPitch = p.slopePitch + p.pitch
 
         val desiredCam: Vec3
         val desiredTarget: Vec3
+        var desiredRoll = 0f
+        var hardAttach = false
+        var posSmooth = if (engine.state == RaceState.COUNTDOWN) 10f else 8.8f
+        var targetSmooth = 10.5f
+
         if (engine.state == RaceState.TITLE) {
             val orbit = sin(engine.time * 0.28f) * 0.36f
             val dist = 8.4f
@@ -300,32 +344,193 @@ class GameRenderer(
                 p.pos.y + 1.48f,
                 p.pos.z + forwardZ * 5.2f
             )
-            camRoll = MathUtil.lerp(camRoll, 0f, dt * 4f)
+            desiredRoll = 0f
+            lastCinematicShot = -1
         } else {
-            val dist = 7.25f - boostSmooth * 0.40f
-            val shakeAmp = if (p.inWater) 0.075f else if (isBoosting) 0.055f else 0.015f
-            val shakeX = sin(engine.time * 43f) * shakeAmp
-            val shakeY = cos(engine.time * 51f) * shakeAmp * 0.7f
-            desiredCam = Vec3(
-                p.pos.x - forwardX * dist + rightX * (shakeX - effectiveSteer * 0.45f),
-                p.pos.y + 2.95f + shakeY - p.slopePitch * 1.4f,
-                p.pos.z - forwardZ * dist + rightZ * (shakeX - effectiveSteer * 0.45f)
-            )
-            desiredTarget = Vec3(
-                p.pos.x + forwardX * 9.8f,
-                p.pos.y + 1.42f - p.slopePitch * 3.0f,
-                p.pos.z + forwardZ * 9.8f
-            )
-            camRoll = MathUtil.lerp(camRoll, -effectiveSteer * 0.042f, dt * 6f)
+            val baseShake = if (p.inWater) 0.075f else if (isBoosting) 0.055f else 0.015f
+            when (activeMode) {
+                CameraMode.CHASE -> {
+                    val dist = 7.25f - boostSmooth * 0.40f
+                    val shakeX = sin(engine.time * 43f) * baseShake
+                    val shakeY = cos(engine.time * 51f) * baseShake * 0.7f
+                    desiredCam = Vec3(
+                        p.pos.x - forwardX * dist + rightX * (shakeX - effectiveSteer * 0.45f),
+                        p.pos.y + 2.95f + shakeY - p.slopePitch * 1.4f,
+                        p.pos.z - forwardZ * dist + rightZ * (shakeX - effectiveSteer * 0.45f)
+                    )
+                    desiredTarget = Vec3(
+                        p.pos.x + forwardX * 9.8f,
+                        p.pos.y + 1.42f - p.slopePitch * 3.0f,
+                        p.pos.z + forwardZ * 9.8f
+                    )
+                    desiredRoll = -effectiveSteer * 0.042f
+                }
+                CameraMode.FAR_CHASE -> {
+                    val dist = 11.4f - boostSmooth * 0.55f
+                    val shakeX = sin(engine.time * 39f) * baseShake * 0.75f
+                    val shakeY = cos(engine.time * 47f) * baseShake * 0.5f
+                    desiredCam = Vec3(
+                        p.pos.x - forwardX * dist + rightX * (shakeX - effectiveSteer * 0.75f),
+                        p.pos.y + 4.95f + shakeY - p.slopePitch * 1.8f,
+                        p.pos.z - forwardZ * dist + rightZ * (shakeX - effectiveSteer * 0.75f)
+                    )
+                    desiredTarget = Vec3(
+                        p.pos.x + forwardX * 12.6f,
+                        p.pos.y + 1.65f - p.slopePitch * 4.0f,
+                        p.pos.z + forwardZ * 12.6f
+                    )
+                    desiredRoll = -effectiveSteer * 0.028f
+                    posSmooth = 7.2f
+                    targetSmooth = 9.0f
+                }
+                CameraMode.HOOD -> {
+                    // Mounted solidly atop the Defender 110 bonnet, looking over the bull-bar & A-pillar snorkel
+                    val fwd = 1.18f
+                    val shakeX = sin(engine.time * 52f) * baseShake * 0.35f
+                    val shakeY = cos(engine.time * 63f) * baseShake * 0.30f
+                    desiredCam = Vec3(
+                        p.pos.x + forwardX * fwd + rightX * shakeX,
+                        p.pos.y + 1.58f - totalPitch * fwd + shakeY,
+                        p.pos.z + forwardZ * fwd + rightZ * shakeX
+                    )
+                    desiredTarget = Vec3(
+                        p.pos.x + forwardX * 22.0f,
+                        p.pos.y + 1.48f - totalPitch * 22.0f,
+                        p.pos.z + forwardZ * 22.0f
+                    )
+                    desiredRoll = p.roll * 0.65f - effectiveSteer * 0.020f
+                    hardAttach = true
+                }
+                CameraMode.BUMPER -> {
+                    // Ground-hugging high-speed lens just ahead of the winch bull-bar bumper
+                    val fwd = 2.68f
+                    val shakeAmp = baseShake * 1.25f
+                    val shakeX = sin(engine.time * 58f) * shakeAmp * 0.45f
+                    val shakeY = cos(engine.time * 71f) * shakeAmp * 0.45f
+                    desiredCam = Vec3(
+                        p.pos.x + forwardX * fwd + rightX * shakeX,
+                        p.pos.y + 0.90f - totalPitch * fwd + shakeY,
+                        p.pos.z + forwardZ * fwd + rightZ * shakeX
+                    )
+                    desiredTarget = Vec3(
+                        p.pos.x + forwardX * 24.0f,
+                        p.pos.y + 1.00f - totalPitch * 24.0f,
+                        p.pos.z + forwardZ * 24.0f
+                    )
+                    desiredRoll = p.roll * 0.45f - effectiveSteer * 0.018f
+                    hardAttach = true
+                }
+                CameraMode.WHEEL -> {
+                    // Low 3/4 side action cam hugging the right flank (snorkel, side ladder & knobby tires)
+                    val shakeX = sin(engine.time * 48f) * baseShake * 0.55f
+                    val shakeY = cos(engine.time * 55f) * baseShake * 0.45f
+                    val sideOff = -3.15f + effectiveSteer * 0.28f
+                    val backOff = -2.85f
+                    desiredCam = Vec3(
+                        p.pos.x + rightX * (sideOff + shakeX) + forwardX * backOff,
+                        p.pos.y + 1.48f + shakeY - p.slopePitch * backOff,
+                        p.pos.z + rightZ * (sideOff + shakeX) + forwardZ * backOff
+                    )
+                    desiredTarget = Vec3(
+                        p.pos.x + forwardX * 5.2f + rightX * 0.15f,
+                        p.pos.y + 1.15f - p.slopePitch * 4.0f,
+                        p.pos.z + forwardZ * 5.2f + rightZ * 0.15f
+                    )
+                    desiredRoll = -effectiveSteer * 0.030f
+                    posSmooth = 12f
+                    targetSmooth = 12f
+                }
+                CameraMode.CINEMATIC -> {
+                    // Auto-director drone cycling smoothly through 4 heroic shots every 5.5s
+                    val shot = ((engine.time / 5.5f).toInt()) and 3
+                    if (shot != lastCinematicShot) {
+                        lastCinematicShot = shot
+                        snapCameraNextFrame = true
+                    }
+                    when (shot) {
+                        0 -> {
+                            // High sweeping rear-quarter drone orbit
+                            val sweep = sin(engine.time * 0.52f) * 0.85f
+                            val radius = 12.2f
+                            desiredCam = Vec3(
+                                p.pos.x - sin(p.yaw + sweep) * radius,
+                                p.pos.y + 6.9f + cos(engine.time * 0.42f) * 0.65f,
+                                p.pos.z - cos(p.yaw + sweep) * radius
+                            )
+                            desiredTarget = Vec3(
+                                p.pos.x + forwardX * 3.8f,
+                                p.pos.y + 1.38f,
+                                p.pos.z + forwardZ * 3.8f
+                            )
+                        }
+                        1 -> {
+                            // Heroic low front 3/4 shot highlighting heritage grille, headlamps & front plate 2234-A-9
+                            val pan = sin(engine.time * 0.7f) * 0.9f
+                            desiredCam = Vec3(
+                                p.pos.x + forwardX * 6.9f - rightX * (2.6f + pan),
+                                p.pos.y + 1.68f - p.slopePitch * 4.5f,
+                                p.pos.z + forwardZ * 6.9f - rightZ * (2.6f + pan)
+                            )
+                            desiredTarget = Vec3(
+                                p.pos.x,
+                                p.pos.y + 1.24f,
+                                p.pos.z
+                            )
+                        }
+                        2 -> {
+                            // Low side tracking boom showing expedition roof rack, jerry cans & dust roost
+                            val slide = cos(engine.time * 0.65f) * 1.4f
+                            desiredCam = Vec3(
+                                p.pos.x + rightX * 6.6f + forwardX * (-1.4f + slide),
+                                p.pos.y + 2.05f,
+                                p.pos.z + rightZ * 6.6f + forwardZ * (-1.4f + slide)
+                            )
+                            desiredTarget = Vec3(
+                                p.pos.x + forwardX * 1.6f,
+                                p.pos.y + 1.28f,
+                                p.pos.z + forwardZ * 1.6f
+                            )
+                        }
+                        else -> {
+                            // High aerial rally chopper view overlooking the 12-car pack
+                            desiredCam = Vec3(
+                                p.pos.x - forwardX * 14.5f + rightX * 5.2f,
+                                p.pos.y + 8.6f,
+                                p.pos.z - forwardZ * 14.5f + rightZ * 5.2f
+                            )
+                            desiredTarget = Vec3(
+                                p.pos.x + forwardX * 6.0f,
+                                p.pos.y + 1.32f,
+                                p.pos.z + forwardZ * 6.0f
+                            )
+                        }
+                    }
+                    desiredRoll = 0f
+                    posSmooth = 10f
+                    targetSmooth = 12f
+                }
+            }
         }
 
-        val smooth = if (engine.state == RaceState.COUNTDOWN) 10f else 8.8f
-        camPos.x = MathUtil.lerp(camPos.x, desiredCam.x, dt * smooth)
-        camPos.y = MathUtil.lerp(camPos.y, desiredCam.y, dt * smooth)
-        camPos.z = MathUtil.lerp(camPos.z, desiredCam.z, dt * smooth)
-        camTarget.x = MathUtil.lerp(camTarget.x, desiredTarget.x, dt * 10.5f)
-        camTarget.y = MathUtil.lerp(camTarget.y, desiredTarget.y, dt * 10.5f)
-        camTarget.z = MathUtil.lerp(camTarget.z, desiredTarget.z, dt * 10.5f)
+        val snapNow = snapCameraNextFrame || hardAttach
+        snapCameraNextFrame = false
+        if (snapNow) {
+            camPos.copyFrom(desiredCam)
+            camTarget.copyFrom(desiredTarget)
+            camFov = targetFov
+            camRoll = desiredRoll
+        } else {
+            camFov = MathUtil.lerp(camFov, targetFov, dt * 6f)
+            camPos.x = MathUtil.lerp(camPos.x, desiredCam.x, (dt * posSmooth).coerceAtMost(1f))
+            camPos.y = MathUtil.lerp(camPos.y, desiredCam.y, (dt * posSmooth).coerceAtMost(1f))
+            camPos.z = MathUtil.lerp(camPos.z, desiredCam.z, (dt * posSmooth).coerceAtMost(1f))
+            camTarget.x = MathUtil.lerp(camTarget.x, desiredTarget.x, (dt * targetSmooth).coerceAtMost(1f))
+            camTarget.y = MathUtil.lerp(camTarget.y, desiredTarget.y, (dt * targetSmooth).coerceAtMost(1f))
+            camTarget.z = MathUtil.lerp(camTarget.z, desiredTarget.z, (dt * targetSmooth).coerceAtMost(1f))
+            camRoll = MathUtil.lerp(camRoll, desiredRoll, (dt * 6f).coerceAtMost(1f))
+        }
+
+        Matrix.perspectiveM(projMat, 0, camFov, aspect, if (hardAttach) 0.20f else 0.35f, 1300f)
 
         val upX = sin(camRoll) * rightX
         val upZ = sin(camRoll) * rightZ

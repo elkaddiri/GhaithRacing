@@ -1,7 +1,7 @@
 # GHAITH — غيث (3D Desert Canyon Racing)
 
 **Package:** `com.elkaddiri.rgaith`  
-**Version:** `1.0.3` (`minSdk 24` · `targetSdk 35` · OpenGL ES 3.0)
+**Version:** `1.0.4` (`minSdk 24` · `targetSdk 35` · OpenGL ES 3.0)
 
 ## المطور / Developer
 - **من تطوير:** مراد الكديري
@@ -10,12 +10,12 @@
 - **لفائدة:** غيث
 
 ## Download / تحميل التطبيق
-- **Android APK (جاهز للتثبيت المباشر على الهاتف — v1.0.3):**  
-  [GHAITH-v1.0.3-debug.apk](https://github.com/elkaddiri/GhaithRacing/raw/main/releases/GHAITH-v1.0.3-debug.apk)
-- **Release APK (غير موقّع — v1.0.3):**  
-  [GHAITH-v1.0.3-release-unsigned.apk](https://github.com/elkaddiri/GhaithRacing/raw/main/releases/GHAITH-v1.0.3-release-unsigned.apk)
-- **Google Play Bundle (AAB — v1.0.3):**  
-  [GHAITH-v1.0.3-release.aab](https://github.com/elkaddiri/GhaithRacing/raw/main/releases/GHAITH-v1.0.3-release.aab)
+- **Android APK (جاهز للتثبيت المباشر على الهاتف — v1.0.4):**  
+  [GHAITH-v1.0.4-debug.apk](https://github.com/elkaddiri/GhaithRacing/raw/main/releases/GHAITH-v1.0.4-debug.apk)
+- **Release APK (غير موقّع — v1.0.4):**  
+  [GHAITH-v1.0.4-release-unsigned.apk](https://github.com/elkaddiri/GhaithRacing/raw/main/releases/GHAITH-v1.0.4-release-unsigned.apk)
+- **Google Play Bundle (AAB — v1.0.4):**  
+  [GHAITH-v1.0.4-release.aab](https://github.com/elkaddiri/GhaithRacing/raw/main/releases/GHAITH-v1.0.4-release.aab)
 
 3D off-road desert canyon racing game for Android featuring a classic **Land Rover Defender 110** (license plate **`2234-A-9`**) racing against **11 AI desert rivals (12 racers total)** across **5 selectable 3D biomes**:
 - **كانيون · CANYON** — Red-rock sandstone canyon, oasis river caustics & mesas
@@ -24,8 +24,18 @@
 - **طرق وعرة · OFF-ROAD** — Rough bumpy mud rally trail, 3 river crossings & mossy rocks
 - **الساحل · COASTAL** — Coastal cliffs bordering a wide shimmering turquoise ocean
 
+## Camera Modes / زوايا الكاميرا (`CAM`)
+Switch live during the race using the **`CAM`** button at top-right:
+1. **مطاردة · CHASE** — Classic close chase view showing the Defender 110 rear, spare tire, red flag & **`2234-A-9`** plate
+2. **بعيدة · WIDE** — High wide rally view capturing the 12-car pack and surrounding biome
+3. **غطاء المحرك · HOOD** — Bonnet-mounted camera looking over the bull-bar & A-pillar snorkel
+4. **أرضية سريعة · LOW** — Ground-hugging high-speed bumper lens with extra terrain vibration
+5. **جانبية · SIDE** — Dramatic low 3/4 side action shot alongside the snorkel, side ladder & knobby tires
+6. **سينمائية · DRONE** — Auto-director cycling every 5.5s through sweeping drone orbit, front 3/4 hero shot (front **`2234-A-9`** plate), side tracking boom & aerial chopper view
+
 ## Features
 - **Classic Land Rover Defender 110** (Keswick olive-green + limestone cream safari roof, rear spare tire, 3-piece round taillight clusters, expedition roof rack with jerry cans & sand ladders, side ladder, snorkel, front bull-bar, and stamped **`2234-A-9`** license plate).
+- **6 Live Camera Modes** with instant switching, dynamic FOV, suspension feel & Arabic/English toast banner.
 - **Realistic OpenGL ES 3.0 PBR Rendering:**
   - `2048×2048` real-time PCF directional shadow mapping
   - Cook-Torrance GGX PBR lighting + Fresnel sky reflections

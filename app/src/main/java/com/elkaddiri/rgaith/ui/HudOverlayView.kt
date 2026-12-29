@@ -14,6 +14,7 @@ import android.view.MotionEvent
 import android.view.View
 import com.elkaddiri.rgaith.game.HudSnapshot
 import com.elkaddiri.rgaith.game.RaceState
+import com.elkaddiri.rgaith.gl.CameraMode
 import com.elkaddiri.rgaith.math.MathUtil
 import com.elkaddiri.rgaith.sensors.SensorHudInfo
 import java.util.Locale
@@ -22,7 +23,7 @@ import java.util.Locale
  * Clean desert racing HUD matching the iconic reference screenshots:
  *  - Bottom-left bold ordinal rank ("3rd", "4th", "6th")
  *  - Bottom-right crisp speedometer ("108 mph")
- *  - Top lap counter, nitro bar, live tilt sensor arc, compass readout, SENS toggle & CAL buttons
+ *  - Top lap counter, nitro bar, live tilt sensor arc, compass readout, SENS toggle, CAL & CAM buttons
  *  - Responsive multi-touch steering + nitro/brake buttons (always available as override)
  *  - Title screen with live hardware sensor summary, countdown, pause & finish overlays
  */
@@ -33,6 +34,7 @@ class HudOverlayView(context: Context) : View(context) {
     var onToggleMute: (() -> Boolean)? = null
     var onToggleSensors: (() -> Boolean)? = null
     var onCalibrateSensors: (() -> Unit)? = null
+    var onCycleCamera: (() -> CameraMode)? = null
     var onPrevTrack: (() -> Unit)? = null
     var onNextTrack: (() -> Unit)? = null
     var onSteerChanged: ((Float) -> Unit)? = null
@@ -87,6 +89,7 @@ class HudOverlayView(context: Context) : View(context) {
     private val muteBtnRect = RectF()
     private val sensBtnRect = RectF()
     private val calBtnRect = RectF()
+    private val camBtnRect = RectF()
     private val titleSensBtnRect = RectF()
     private val aboutBtnRect = RectF()
     private val creditsCardRect = RectF()
@@ -102,6 +105,8 @@ class HudOverlayView(context: Context) : View(context) {
     private val tmpRect = RectF()
 
     private var showCredits = false
+    private var currentCamMode: CameraMode = CameraMode.CHASE
+    private var camBannerUntilMs = 0L
     private var activeSteer = 0f
     private var activeBoost = false
     private var activeBrake = false
@@ -125,6 +130,7 @@ class HudOverlayView(context: Context) : View(context) {
         muteBtnRect.set(w - 108 * dp, 24 * dp, w - 66 * dp, 66 * dp)
         sensBtnRect.set(w - 170 * dp, 24 * dp, w - 116 * dp, 66 * dp)
         calBtnRect.set(16 * dp, 72 * dp, 84 * dp, 102 * dp)
+        camBtnRect.set(w - 98 * dp, 72 * dp, w - 16 * dp, 102 * dp)
 
         leftSteerRect.set(14 * dp, h - 220 * dp, 128 * dp, h - 104 * dp)
         rightSteerRect.set(138 * dp, h - 220 * dp, 252 * dp, h - 104 * dp)
@@ -225,7 +231,7 @@ class HudOverlayView(context: Context) : View(context) {
         canvas.drawText("Developed by Mourad El kaddiri · elkaddirimourad@gmail.com", w * 0.5f, h * 0.946f, subPaint)
         subPaint.textSize = 10f * dp
         subPaint.color = Color.argb(180, 255, 224, 178)
-        canvas.drawText("com.elkaddiri.rgaith · v1.0.3", w * 0.5f, h * 0.970f, subPaint)
+        canvas.drawText("com.elkaddiri.rgaith · v1.0.4", w * 0.5f, h * 0.970f, subPaint)
         subPaint.color = Color.argb(235, 255, 224, 178)
 
         // Interactive Track Biome Selector Bar right above RACE button!
@@ -394,6 +400,42 @@ class HudOverlayView(context: Context) : View(context) {
 
         drawIconPill(canvas, muteBtnRect, if (isMuted) "🔇" else "🔊", dp)
         drawIconPill(canvas, pauseBtnRect, "❚❚", dp)
+
+        // Camera angle switcher pill directly beneath MUTE/PAUSE (visible in countdown & racing)
+        fillPaint.color = if (currentCamMode == CameraMode.CINEMATIC) {
+            Color.argb(165, 204, 108, 32)
+        } else {
+            Color.argb(122, 25, 12, 6)
+        }
+        canvas.drawRoundRect(camBtnRect, 11f * dp, 11f * dp, fillPaint)
+        strokePaint.color = Color.argb(140, 255, 228, 182)
+        canvas.drawRoundRect(camBtnRect, 11f * dp, 11f * dp, strokePaint)
+        titlePaint.textSize = 11f * dp
+        val camTextY = camBtnRect.centerY() - (titlePaint.descent() + titlePaint.ascent()) * 0.5f
+        canvas.drawText("CAM ${currentCamMode.ordinal + 1}/6", camBtnRect.centerX(), camTextY, titlePaint)
+
+        // Brief fading banner when user switches camera angle
+        val nowMs = System.currentTimeMillis()
+        val remainMs = camBannerUntilMs - nowMs
+        if (remainMs > 0L) {
+            val alphaFrac = (remainMs / 450f).coerceIn(0f, 1f)
+            val bgAlpha = (165 * alphaFrac).toInt()
+            val fgAlpha = (255 * alphaFrac).toInt()
+            val bw = 210f * dp
+            val bh = 36f * dp
+            val by = h * 0.19f
+            tmpRect.set((w - bw) * 0.5f, by, (w + bw) * 0.5f, by + bh)
+            fillPaint.color = Color.argb(bgAlpha, 28, 14, 8)
+            canvas.drawRoundRect(tmpRect, 18f * dp, 18f * dp, fillPaint)
+            strokePaint.color = Color.argb((170 * alphaFrac).toInt(), 255, 214, 146)
+            canvas.drawRoundRect(tmpRect, 18f * dp, 18f * dp, strokePaint)
+            val prevColor = titlePaint.color
+            titlePaint.color = Color.argb(fgAlpha, 255, 244, 220)
+            titlePaint.textSize = 13.5f * dp
+            val bty = tmpRect.centerY() - (titlePaint.descent() + titlePaint.ascent()) * 0.5f
+            canvas.drawText("${currentCamMode.labelAr} · ${currentCamMode.labelEn}", tmpRect.centerX(), bty, titlePaint)
+            titlePaint.color = prevColor
+        }
 
         // When hardware sensors are ON: show CAL zero button, compass azimuth, and live tilt bar!
         if (sensorInfo.enabled) {
@@ -580,6 +622,12 @@ class HudOverlayView(context: Context) : View(context) {
                     }
                     if (sensorInfo.enabled && calBtnRect.contains(x, y)) {
                         onCalibrateSensors?.invoke()
+                        return true
+                    }
+                    if (camBtnRect.contains(x, y)) {
+                        currentCamMode = onCycleCamera?.invoke() ?: currentCamMode.next()
+                        camBannerUntilMs = System.currentTimeMillis() + 1500L
+                        invalidate()
                         return true
                     }
                 }
