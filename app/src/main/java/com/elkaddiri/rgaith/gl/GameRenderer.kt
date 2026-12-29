@@ -48,11 +48,11 @@ class GameRenderer(
     private lateinit var waterMesh: GpuMesh
     private lateinit var playerCarMesh: GpuMesh
     private lateinit var platesMesh: GpuMesh
-    private val rivalMeshes = ArrayList<GpuMesh>(3)
+    private val rivalMeshes = ArrayList<GpuMesh>(6)
     private lateinit var wheelMesh: GpuMesh
     private lateinit var flagMesh: GpuMesh
     private lateinit var quadMesh: GpuMesh
-    private val particles = ParticleSystem(680)
+    private val particles = ParticleSystem(960)
 
     private lateinit var roadTex: ProceduralTextures.RoadTextures
     private lateinit var rockTex: ProceduralTextures.RockTextures
@@ -133,9 +133,9 @@ class GameRenderer(
         playerCarMesh = MeshBuilder.buildPlayerCarBody()
         platesMesh = MeshBuilder.buildLicensePlatesMesh()
         rivalMeshes.clear()
-        rivalMeshes.add(MeshBuilder.buildRivalCarBody(0))
-        rivalMeshes.add(MeshBuilder.buildRivalCarBody(1))
-        rivalMeshes.add(MeshBuilder.buildRivalCarBody(2))
+        for (arch in 0..5) {
+            rivalMeshes.add(MeshBuilder.buildRivalCarBody(arch))
+        }
         wheelMesh = MeshBuilder.buildWheel()
         flagMesh = MeshBuilder.buildFlagCloth()
         quadMesh = MeshBuilder.buildFullscreenQuad()
@@ -466,6 +466,9 @@ class GameRenderer(
             if (car.isPlayer) {
                 Matrix.translateM(flagLocalMat, 0, 0.92f, 3.24f, -2.30f)
                 Matrix.scaleM(flagLocalMat, 0, 0.92f, 0.92f, 0.92f)
+            } else if (car.archetype == 3) {
+                Matrix.translateM(flagLocalMat, 0, 1.08f, 3.68f, -2.42f)
+                Matrix.scaleM(flagLocalMat, 0, 0.85f, 0.85f, 0.85f)
             } else {
                 Matrix.translateM(flagLocalMat, 0, -0.95f, 3.05f, -2.02f)
                 Matrix.scaleM(flagLocalMat, 0, 0.78f, 0.78f, 0.78f)
@@ -589,19 +592,37 @@ class GameRenderer(
                 floatArrayOf(-1.06f, 0.48f, -1.48f, 0f),
                 floatArrayOf(1.06f, 0.48f, -1.48f, 0f)
             )
-            0 -> arrayOf(
+            0 -> arrayOf( // Armored SUV
                 floatArrayOf(-1.14f, 0.48f, 1.44f, 1f),
                 floatArrayOf(1.14f, 0.48f, 1.44f, 1f),
                 floatArrayOf(-1.14f, 0.48f, -1.44f, 0f),
                 floatArrayOf(1.14f, 0.48f, -1.44f, 0f)
             )
-            2 -> arrayOf(
+            2 -> arrayOf( // Rusty Hot-Rod Buggy
                 floatArrayOf(-1.02f, 0.45f, 1.32f, 1f),
                 floatArrayOf(1.02f, 0.45f, 1.32f, 1f),
                 floatArrayOf(-1.10f, 0.48f, -1.28f, 0f),
                 floatArrayOf(1.10f, 0.48f, -1.28f, 0f)
             )
-            else -> arrayOf(
+            3 -> arrayOf( // Dakar Heavy Raid Truck (long wheelbase wide track)
+                floatArrayOf(-1.18f, 0.56f, 1.66f, 1f),
+                floatArrayOf(1.18f, 0.56f, 1.66f, 1f),
+                floatArrayOf(-1.18f, 0.56f, -1.52f, 0f),
+                floatArrayOf(1.18f, 0.56f, -1.52f, 0f)
+            )
+            4 -> arrayOf( // Baja Trophy Pickup Truck (wide stance)
+                floatArrayOf(-1.16f, 0.50f, 1.48f, 1f),
+                floatArrayOf(1.16f, 0.50f, 1.48f, 1f),
+                floatArrayOf(-1.18f, 0.50f, -1.38f, 0f),
+                floatArrayOf(1.18f, 0.50f, -1.38f, 0f)
+            )
+            5 -> arrayOf( // Cobalt Dune Rail Buggy
+                floatArrayOf(-1.00f, 0.44f, 1.34f, 1f),
+                floatArrayOf(1.00f, 0.44f, 1.34f, 1f),
+                floatArrayOf(-1.12f, 0.48f, -1.24f, 0f),
+                floatArrayOf(1.12f, 0.48f, -1.24f, 0f)
+            )
+            else -> arrayOf( // Muscle Coupe
                 floatArrayOf(-1.08f, 0.46f, 1.36f, 1f),
                 floatArrayOf(1.08f, 0.46f, 1.36f, 1f),
                 floatArrayOf(-1.10f, 0.46f, -1.34f, 0f),

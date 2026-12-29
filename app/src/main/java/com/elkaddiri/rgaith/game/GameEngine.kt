@@ -63,7 +63,7 @@ data class HudSnapshot(
  */
 class GameEngine(val track: DesertTrack = DesertTrack()) {
     val totalLaps = 3
-    val cars = ArrayList<CarEntity>(6)
+    val cars = ArrayList<CarEntity>(12)
     val player: CarEntity
 
     var state: RaceState = RaceState.TITLE
@@ -101,37 +101,52 @@ class GameEngine(val track: DesertTrack = DesertTrack()) {
     private val rng = Random(2026)
 
     init {
-        // Player starts 4th on grid so the pack of rival cars is visible ahead!
+        // Player starts 7th on the 12-car grid right in the heart of the desert rally pack!
         player = CarEntity(
             id = 0,
             isPlayer = true,
             archetype = -1,
             hasFlag = true,
             flagColor = floatArrayOf(0.86f, 0.14f, 0.11f),
-            s = 8f,
+            s = 16f,
             lateral = 0f
         )
         cars.add(player)
 
-        // 5 AI opponents
+        // 11 diverse AI opponents across 6 sculpted desert rally archetypes
+        // Triple(archetype, startS, lateral)
         val rivalSpecs = listOf(
-            Triple(0, 32f, -3.2f),  // Armored SUV ahead left with red flag
-            Triple(1, 40f, 2.8f),   // Dark muscle coupe ahead
-            Triple(2, 24f, 4.1f),   // Rusty hot-rod buggy ahead right
-            Triple(0, 14f, -4.4f),  // Armored SUV nearby left
-            Triple(2, 2f, 3.6f)     // Hot-rod buggy slightly behind right
+            Triple(3, 56f, -3.6f),  // 1st: Dakar Heavy Raid Truck (orange/tan, yellow-orange flag)
+            Triple(4, 48f,  3.4f),  // 2nd: Baja Trophy Pickup (crimson widebody)
+            Triple(5, 42f, -0.4f),  // 3rd: Cobalt Dune Rail Buggy
+            Triple(1, 36f,  5.2f),  // 4th: Dark Muscle Coupe
+            Triple(0, 30f, -4.4f),  // 5th: Armored Desert SUV (red flag)
+            Triple(2, 24f,  2.8f),  // 6th: Rusty Hot-Rod Buggy
+            // Player Defender 110 starts 7th at s = 16f, lat = 0f
+            Triple(4, 14f, -5.0f),  // 8th: Baja Trophy Pickup nearby left
+            Triple(5, 11f,  4.8f),  // 9th: Cobalt Dune Rail Buggy nearby right
+            Triple(3,  4f, -3.0f),  // 10th: Second Dakar Raid Truck chasing behind left
+            Triple(1,  2f,  3.2f),  // 11th: Dark Muscle Coupe behind right
+            Triple(0, -4f, -0.6f)   // 12th: Armored Desert SUV sweeping the pack
         )
         rivalSpecs.forEachIndexed { idx, (arch, startS, lat) ->
+            val wrappedS = if (startS < 0f) startS + track.totalLength else startS
+            val carFlagColor = when {
+                arch == 3 -> floatArrayOf(0.95f, 0.56f, 0.08f)
+                idx == 4 -> floatArrayOf(0.82f, 0.12f, 0.10f)
+                else -> floatArrayOf(0.75f, 0.22f, 0.12f)
+            }
             val car = CarEntity(
                 id = idx + 1,
                 isPlayer = false,
                 archetype = arch,
-                hasFlag = (arch == 0),
-                flagColor = if (idx == 0) floatArrayOf(0.82f, 0.12f, 0.10f) else floatArrayOf(0.75f, 0.22f, 0.12f),
-                s = startS,
+                hasFlag = (arch == 0 || arch == 3),
+                flagColor = carFlagColor,
+                s = wrappedS,
                 lateral = lat,
+                lap = if (startS < 0f) 0 else 1,
                 aiTargetLat = lat,
-                aiBaseSpeed = 42.5f + (idx % 3) * 2.8f
+                aiBaseSpeed = 40.5f + (idx % 4) * 2.2f + (if (arch == 5 || arch == 1) 1.5f else 0f)
             )
             cars.add(car)
         }
@@ -143,7 +158,7 @@ class GameEngine(val track: DesertTrack = DesertTrack()) {
         nitro = 1.0f
         countdownTimer = 2.6f
         state = RaceState.COUNTDOWN
-        player.s = 8f
+        player.s = 16f
         player.lateral = 0f
         player.lap = 1
         player.speed = 0f
@@ -152,14 +167,15 @@ class GameEngine(val track: DesertTrack = DesertTrack()) {
         player.finished = false
         player.finishTime = 0f
 
-        val startS = floatArrayOf(30f, 38f, 22f, 15f, 3f)
-        val startL = floatArrayOf(-3.2f, 2.8f, 4.1f, -4.4f, 3.6f)
+        val startS = floatArrayOf(56f, 48f, 42f, 36f, 30f, 24f, 14f, 11f, 4f, 2f, -4f)
+        val startL = floatArrayOf(-3.6f, 3.4f, -0.4f, 5.2f, -4.4f, 2.8f, -5.0f, 4.8f, -3.0f, 3.2f, -0.6f)
         for (i in 1 until cars.size) {
             val c = cars[i]
-            c.s = startS[i - 1]
+            val ws = if (startS[i - 1] < 0f) startS[i - 1] + track.totalLength else startS[i - 1]
+            c.s = ws
             c.lateral = startL[i - 1]
             c.aiTargetLat = startL[i - 1]
-            c.lap = 1
+            c.lap = if (startS[i - 1] < 0f) 0 else 1
             c.speed = 0f
             c.steerAngle = 0f
             c.headingOffset = 0f
@@ -312,20 +328,20 @@ class GameEngine(val track: DesertTrack = DesertTrack()) {
 
         car.aiLaneTimer -= dt
         if (car.aiLaneTimer <= 0f) {
-            car.aiLaneTimer = 1.6f + rng.nextFloat() * 2.4f
-            car.aiTargetLat = (rng.nextFloat() * 1.4f - 0.7f) * (sample.halfWidth - 2.2f)
+            car.aiLaneTimer = 1.4f + rng.nextFloat() * 2.5f
+            car.aiTargetLat = (rng.nextFloat() * 1.65f - 0.825f) * (sample.halfWidth - 2.0f)
         }
 
-        // Gentle rubber-banding so the desert pack stays exciting and cinematic!
+        // Gentle rubber-banding so the 12-car desert pack stays exciting and cinematic!
         val playerProg = player.progress(track.totalLength)
         val aiProg = car.progress(track.totalLength)
         val gap = playerProg - aiProg // positive means player is ahead
-        val rubberBand = MathUtil.clamp(gap * 0.075f, -5.5f, 8.5f)
+        val rubberBand = MathUtil.clamp(gap * 0.068f, -6.5f, 9.0f)
         val targetSpeed = (car.aiBaseSpeed + rubberBand) * (if (car.inWater) 0.91f else 1f)
         car.speed = MathUtil.lerp(car.speed, targetSpeed, dt * 2.1f)
 
         val latDiff = car.aiTargetLat - car.lateral
-        val latStep = MathUtil.clamp(latDiff * 1.8f, -7.5f, 7.5f)
+        val latStep = MathUtil.clamp(latDiff * 1.9f, -8.2f, 8.2f)
         car.lateral += latStep * dt
         car.lateral = MathUtil.clamp(car.lateral, -(sample.halfWidth - 1.8f), sample.halfWidth - 1.8f)
 
@@ -368,17 +384,27 @@ class GameEngine(val track: DesertTrack = DesertTrack()) {
                 if (ds > track.totalLength * 0.5f) ds -= track.totalLength
                 if (ds < -track.totalLength * 0.5f) ds += track.totalLength
                 val dl = a.lateral - b.lateral
-                if (abs(ds) < 4.3f && abs(dl) < 2.25f) {
-                    val push = (2.25f - abs(dl)) * 0.55f * (if (dl >= 0f) 1f else -1f)
-                    a.lateral += push
-                    b.lateral -= push
+                val minLen = if (a.archetype == 3 || b.archetype == 3) 5.1f else 4.5f
+                val minWid = if (a.archetype == 3 || b.archetype == 3) 2.55f else 2.25f
+                if (abs(ds) < minLen && abs(dl) < minWid) {
+                    val pushLat = (minWid - abs(dl)) * 0.45f * (if (dl >= 0f) 1f else -1f)
+                    val limA = track.sampleAtS(a.s).halfWidth - 1.4f
+                    val limB = track.sampleAtS(b.s).halfWidth - 1.4f
+                    a.lateral = MathUtil.clamp(a.lateral + pushLat, -limA, limA)
+                    b.lateral = MathUtil.clamp(b.lateral - pushLat, -limB, limB)
+                    // Gentle longitudinal nudge if cars overlap straight nose-to-tail
+                    if (abs(dl) < 1.2f) {
+                        val pushS = (minLen - abs(ds)) * 0.14f * (if (ds >= 0f) 1f else -1f)
+                        a.s = (a.s + pushS + track.totalLength) % track.totalLength
+                        b.s = (b.s - pushS + track.totalLength) % track.totalLength
+                    }
                     if (a.isPlayer) {
-                        a.speed *= 0.96f
-                        onImpact?.invoke(0.95f)
+                        a.speed *= 0.97f
+                        onImpact?.invoke(0.9f)
                     }
                     if (b.isPlayer) {
-                        b.speed *= 0.96f
-                        onImpact?.invoke(0.95f)
+                        b.speed *= 0.97f
+                        onImpact?.invoke(0.9f)
                     }
                 }
             }

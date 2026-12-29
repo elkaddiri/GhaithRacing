@@ -1,7 +1,7 @@
 # GHAITH — غيث (3D Desert Canyon Racing)
 
 **Package:** `com.elkaddiri.rgaith`  
-**Version:** `1.0.1` (`minSdk 24` · `targetSdk 35` · OpenGL ES 3.0)
+**Version:** `1.0.2` (`minSdk 24` · `targetSdk 35` · OpenGL ES 3.0)
 
 ## المطور / Developer
 - **من تطوير:** مراد الكديري
@@ -10,14 +10,14 @@
 - **لفائدة:** غيث
 
 ## Download / تحميل التطبيق
-- **Android APK (جاهز للتثبيت المباشر على الهاتف — v1.0.1):**  
-  [GHAITH-v1.0.1-debug.apk](https://github.com/elkaddiri/GhaithRacing/raw/main/releases/GHAITH-v1.0.1-debug.apk)
-- **Release APK (غير موقّع — v1.0.1):**  
-  [GHAITH-v1.0.1-release-unsigned.apk](https://github.com/elkaddiri/GhaithRacing/raw/main/releases/GHAITH-v1.0.1-release-unsigned.apk)
-- **Google Play Bundle (AAB — v1.0.1):**  
-  [GHAITH-v1.0.1-release.aab](https://github.com/elkaddiri/GhaithRacing/raw/main/releases/GHAITH-v1.0.1-release.aab)
+- **Android APK (جاهز للتثبيت المباشر على الهاتف — v1.0.2):**  
+  [GHAITH-v1.0.2-debug.apk](https://github.com/elkaddiri/GhaithRacing/raw/main/releases/GHAITH-v1.0.2-debug.apk)
+- **Release APK (غير موقّع — v1.0.2):**  
+  [GHAITH-v1.0.2-release-unsigned.apk](https://github.com/elkaddiri/GhaithRacing/raw/main/releases/GHAITH-v1.0.2-release-unsigned.apk)
+- **Google Play Bundle (AAB — v1.0.2):**  
+  [GHAITH-v1.0.2-release.aab](https://github.com/elkaddiri/GhaithRacing/raw/main/releases/GHAITH-v1.0.2-release.aab)
 
-3D off-road desert canyon racing game for Android featuring a classic **Land Rover Defender 110** (license plate **`2234-A-9`**), custom GLSL PBR shaders, real-time shadows, and full phone sensor gameplay.
+3D off-road desert canyon racing game for Android featuring a classic **Land Rover Defender 110** (license plate **`2234-A-9`**) racing against **11 AI desert rivals (12 racers total)** across 6 sculpted rally archetypes (Dakar Heavy Raid Truck, Baja Trophy Pickup, Cobalt Dune Rail Buggy, Armored SUV, Muscle Coupe, and Hot-Rod Buggy).
 
 ## Features
 - **Classic Land Rover Defender 110** (Keswick olive-green + limestone cream safari roof, rear spare tire, 3-piece round taillight clusters, expedition roof rack with jerry cans & sand ladders, side ladder, snorkel, front bull-bar, and stamped **`2234-A-9`** license plate).

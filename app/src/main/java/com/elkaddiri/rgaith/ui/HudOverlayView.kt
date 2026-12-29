@@ -38,7 +38,7 @@ class HudOverlayView(context: Context) : View(context) {
     var onBrakeChanged: ((Boolean) -> Unit)? = null
 
     private var snap = HudSnapshot(
-        state = RaceState.TITLE, rank = 4, totalCars = 6, speedMph = 0,
+        state = RaceState.TITLE, rank = 7, totalCars = 12, speedMph = 0,
         lap = 1, totalLaps = 3, nitro = 1f, isBoosting = false,
         countdownValue = 0, raceTimeSec = 0f, bestTimeSec = 0f,
         inWater = false, fogBoost = 0f
@@ -220,7 +220,7 @@ class HudOverlayView(context: Context) : View(context) {
         canvas.drawText("Developed by Mourad El kaddiri · elkaddirimourad@gmail.com", w * 0.5f, h * 0.946f, subPaint)
         subPaint.textSize = 10f * dp
         subPaint.color = Color.argb(180, 255, 224, 178)
-        canvas.drawText("com.elkaddiri.rgaith · v1.0.1", w * 0.5f, h * 0.970f, subPaint)
+        canvas.drawText("com.elkaddiri.rgaith · v1.0.2", w * 0.5f, h * 0.970f, subPaint)
         subPaint.color = Color.argb(235, 255, 224, 178)
 
         // Large play button
@@ -301,7 +301,7 @@ class HudOverlayView(context: Context) : View(context) {
 
         val closeW = 160f * dp
         val closeH = 44f * dp
-        creditsCloseRect.set((w - closeW) * 0.5f, top + ch - 60f * dp, (w + closeW) * 0.5f, top + ch - 16f * dp)
+        creditsCloseRect.set((w - closeW) * 0.5f, top + ch - 16f * dp - closeH, (w + closeW) * 0.5f, top + ch - 16f * dp)
         fillPaint.color = Color.rgb(210, 78, 28)
         canvas.drawRoundRect(creditsCloseRect, 22f * dp, 22f * dp, fillPaint)
         titlePaint.textSize = 16f * dp
@@ -311,9 +311,14 @@ class HudOverlayView(context: Context) : View(context) {
     }
 
     private fun drawRaceHud(canvas: Canvas, w: Float, h: Float, dp: Float) {
-        // Bottom-left rank (exact bold aesthetic from reference screenshots)
+        // Bottom-left rank (bold ordinal + subtle total racer count, e.g. 7th /12)
         rankPaint.textSize = 44f * dp
-        canvas.drawText(MathUtil.ordinal(snap.rank), 22f * dp, h - 32f * dp, rankPaint)
+        val rankStr = MathUtil.ordinal(snap.rank)
+        canvas.drawText(rankStr, 22f * dp, h - 32f * dp, rankPaint)
+        val rankW = rankPaint.measureText(rankStr)
+        labelPaint.textSize = 17f * dp
+        labelPaint.textAlign = Paint.Align.LEFT
+        canvas.drawText("/${snap.totalCars}", 26f * dp + rankW, h - 34f * dp, labelPaint)
 
         // Bottom-right speed readout
         speedPaint.textSize = 22f * dp

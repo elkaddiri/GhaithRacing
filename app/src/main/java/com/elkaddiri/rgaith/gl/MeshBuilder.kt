@@ -872,16 +872,21 @@ object MeshBuilder {
     }
 
     /**
-     * Sculpted rival desert vehicles:
+     * Sculpted rival desert vehicles (6 distinct rally archetypes):
      *  0 = Armored Wasteland SUV (roof rack, spare tire, jerry can, exo-bars, flag pole)
      *  1 = Dark Fastback Muscle Coupe (sleek curved hull, rear spoiler, wide tires)
      *  2 = Rusty Desert Hot-Rod Buggy (exposed engine block, roll cage)
+     *  3 = Dakar Heavy Raid Truck (tall orange/tan rally cargo rig, exhaust stacks, flagpole)
+     *  4 = Baja Trophy Pickup Truck (crimson widebody pickup, bed roll-cage & dual rear spares)
+     *  5 = Cobalt Dune Rail Buggy (open-cage sandrail, exposed rear V8, high wing spoiler)
      */
     fun buildRivalCarBody(archetype: Int): GpuMesh {
-        val out = FloatList(16000)
+        val out = FloatList(18000)
         val chrome = floatArrayOf(0.68f, 0.68f, 0.66f, 0.72f)
         val dark = floatArrayOf(0.14f, 0.14f, 0.15f, 0.48f)
         val tail = floatArrayOf(1.0f, 0.09f, 0.03f, 0.0f)
+        val amber = floatArrayOf(1.0f, 0.56f, 0.05f, 0.0f)
+        val whiteLamp = floatArrayOf(0.95f, 0.94f, 0.90f, 0.0f)
 
         when (archetype) {
             0 -> {
@@ -924,7 +929,7 @@ object MeshBuilder {
                 pushBox(out, -0.68f, 0.76f, -2.20f, 0.48f, 0.12f, 0.06f, tail[0], tail[1], tail[2], tail[3])
                 pushBox(out, 0.68f, 0.76f, -2.20f, 0.48f, 0.12f, 0.06f, tail[0], tail[1], tail[2], tail[3])
             }
-            else -> {
+            2 -> {
                 val body = floatArrayOf(0.58f, 0.22f, 0.12f, 0.92f)
                 val slices = listOf(
                     HullSlice(-1.88f, 0.44f, 0.74f, 0.96f, 0.98f, 0.84f, 0.92f, 0.84f, 0.68f),
@@ -937,6 +942,87 @@ object MeshBuilder {
                 pushBox(out, 0f, 0.58f, -1.96f, 1.88f, 0.15f, 0.15f, chrome[0], chrome[1], chrome[2], chrome[3])
                 pushCylinder(out, -0.60f, 0.78f, -1.92f, 0.11f, 0.06f, 10, 'z', tail[0], tail[1], tail[2], tail[3])
                 pushCylinder(out, 0.60f, 0.78f, -1.92f, 0.11f, 0.06f, 10, 'z', tail[0], tail[1], tail[2], tail[3])
+            }
+            3 -> {
+                // Dakar Heavy Raid Truck (orange cab + tall desert-tan cargo box + vertical exhaust stacks)
+                val cabOrange = floatArrayOf(0.84f, 0.38f, 0.10f, 0.92f)
+                val boxTan = floatArrayOf(0.76f, 0.66f, 0.48f, 0.88f)
+                // Heavy steel frame chassis
+                pushBox(out, 0f, 0.78f, 0f, 2.26f, 0.32f, 4.92f, dark[0], dark[1], dark[2], dark[3])
+                // Tall rear rally equipment cargo box
+                pushBox(out, 0f, 1.98f, -0.78f, 2.38f, 2.12f, 3.24f, boxTan[0], boxTan[1], boxTan[2], boxTan[3])
+                // Orange racing stripe along rear box sides
+                pushBox(out, 0f, 1.48f, -0.78f, 2.41f, 0.34f, 3.22f, cabOrange[0], cabOrange[1], cabOrange[2], cabOrange[3])
+                // Rear roll-up metal door detail & bumper underride bar
+                pushBox(out, 0f, 1.92f, -2.42f, 1.92f, 1.56f, 0.05f, chrome[0], chrome[1], chrome[2], chrome[3])
+                pushBox(out, 0f, 0.66f, -2.50f, 2.38f, 0.24f, 0.22f, chrome[0], chrome[1], chrome[2], chrome[3])
+                // Twin upright chrome exhaust stacks behind cab
+                pushTube(out, Vec3(-1.12f, 0.92f, 0.92f), Vec3(-1.12f, 3.20f, 0.92f), 0.075f, 0.075f, 8, chrome[0], chrome[1], chrome[2], chrome[3])
+                pushTube(out, Vec3(1.12f, 0.92f, 0.92f), Vec3(1.12f, 3.20f, 0.92f), 0.075f, 0.075f, 8, chrome[0], chrome[1], chrome[2], chrome[3])
+                // Cab-over front cabin
+                pushBox(out, 0f, 1.76f, 1.70f, 2.28f, 1.64f, 1.48f, cabOrange[0], cabOrange[1], cabOrange[2], cabOrange[3])
+                pushBox(out, 0f, 2.12f, 2.45f, 1.98f, 0.56f, 0.05f, 0.07f, 0.09f, 0.10f, 0.72f)
+                // Rear taillights + amber markers on top corners
+                pushBox(out, -0.84f, 0.96f, -2.48f, 0.38f, 0.16f, 0.06f, tail[0], tail[1], tail[2], tail[3])
+                pushBox(out, 0.84f, 0.96f, -2.48f, 0.38f, 0.16f, 0.06f, tail[0], tail[1], tail[2], tail[3])
+                pushBox(out, -1.04f, 2.94f, -2.42f, 0.18f, 0.12f, 0.06f, amber[0], amber[1], amber[2], amber[3])
+                pushBox(out, 1.04f, 2.94f, -2.42f, 0.18f, 0.12f, 0.06f, amber[0], amber[1], amber[2], amber[3])
+                // Tall flagpole mounted on rear-left corner
+                pushTube(out, Vec3(1.06f, 2.86f, -2.36f), Vec3(1.08f, 4.10f, -2.44f), 0.036f, 0.025f, 6, 0.32f, 0.24f, 0.18f, 0.48f)
+            }
+            4 -> {
+                // Baja Trophy Pickup Truck (crimson widebody + angled bed spares + lightbar)
+                val bodyRed = floatArrayOf(0.72f, 0.14f, 0.12f, 0.92f)
+                val sandBed = floatArrayOf(0.82f, 0.72f, 0.52f, 0.88f)
+                // Lower widebody hull
+                pushBox(out, 0f, 0.82f, 0f, 2.18f, 0.64f, 4.48f, bodyRed[0], bodyRed[1], bodyRed[2], bodyRed[3])
+                // Sand-colored flared rear fenders & hood stripes
+                pushBox(out, -1.12f, 0.88f, -1.36f, 0.16f, 0.42f, 1.24f, sandBed[0], sandBed[1], sandBed[2], sandBed[3])
+                pushBox(out, 1.12f, 0.88f, -1.36f, 0.16f, 0.42f, 1.24f, sandBed[0], sandBed[1], sandBed[2], sandBed[3])
+                // Pickup cab
+                pushBox(out, 0f, 1.44f, 0.36f, 1.88f, 0.62f, 1.56f, bodyRed[0], bodyRed[1], bodyRed[2], bodyRed[3])
+                pushBox(out, 0f, 1.46f, -0.43f, 1.56f, 0.42f, 0.05f, 0.07f, 0.09f, 0.10f, 0.70f)
+                // Roof LED light bar
+                pushBox(out, 0f, 1.80f, 0.92f, 1.38f, 0.12f, 0.14f, whiteLamp[0], whiteLamp[1], whiteLamp[2], whiteLamp[3])
+                // Open bed floor + angled tubular roll cage + twin spare tires
+                pushBox(out, 0f, 0.92f, -1.34f, 1.78f, 0.14f, 1.66f, dark[0], dark[1], dark[2], dark[3])
+                pushTube(out, Vec3(-0.84f, 1.72f, -0.44f), Vec3(-0.84f, 1.06f, -2.14f), 0.040f, 0.040f, 6, dark[0], dark[1], dark[2], dark[3])
+                pushTube(out, Vec3(0.84f, 1.72f, -0.44f), Vec3(0.84f, 1.06f, -2.14f), 0.040f, 0.040f, 6, dark[0], dark[1], dark[2], dark[3])
+                pushCylinder(out, -0.42f, 1.26f, -1.48f, 0.42f, 0.28f, 12, 'x', 0.13f, 0.12f, 0.11f, 0.20f)
+                pushCylinder(out, 0.42f, 1.26f, -1.48f, 0.42f, 0.28f, 12, 'x', 0.13f, 0.12f, 0.11f, 0.20f)
+                // Heavy steel rear bumper & wide taillights
+                pushBox(out, 0f, 0.56f, -2.28f, 2.22f, 0.20f, 0.18f, chrome[0], chrome[1], chrome[2], chrome[3])
+                pushBox(out, -0.92f, 0.88f, -2.25f, 0.22f, 0.30f, 0.06f, tail[0], tail[1], tail[2], tail[3])
+                pushBox(out, 0.92f, 0.88f, -2.25f, 0.22f, 0.30f, 0.06f, tail[0], tail[1], tail[2], tail[3])
+            }
+            else -> {
+                // Cobalt Blue Rally Dune Rail / Sand Buggy (exposed rear V8 + tall wing spoiler)
+                val blue = floatArrayOf(0.14f, 0.36f, 0.74f, 0.94f)
+                val yellow = floatArrayOf(0.95f, 0.74f, 0.14f, 0.90f)
+                val slices = listOf(
+                    HullSlice(-1.82f, 0.46f, 0.72f, 0.94f, 0.96f, 0.80f, 0.88f, 0.78f, 0.62f),
+                    HullSlice(-0.35f, 0.44f, 0.74f, 0.98f, 1.04f, 0.84f, 0.92f, 0.80f, 0.64f),
+                    HullSlice(0.88f,  0.46f, 0.70f, 0.90f, 0.94f, 0.68f, 0.74f, 0.62f, 0.50f),
+                    HullSlice(1.94f,  0.52f, 0.66f, 0.80f, 0.82f, 0.46f, 0.50f, 0.42f, 0.34f)
+                )
+                pushLoftedCarHull(out, slices, blue[0], blue[1], blue[2], blue[3])
+                // Yellow tubular safety cage roof
+                pushTube(out, Vec3(-0.66f, 0.94f, -0.78f), Vec3(-0.56f, 1.56f, -0.32f), 0.036f, 0.036f, 6, yellow[0], yellow[1], yellow[2], yellow[3])
+                pushTube(out, Vec3(0.66f, 0.94f, -0.78f), Vec3(0.56f, 1.56f, -0.32f), 0.036f, 0.036f, 6, yellow[0], yellow[1], yellow[2], yellow[3])
+                pushTube(out, Vec3(-0.56f, 1.56f, -0.32f), Vec3(-0.56f, 1.56f, 0.48f), 0.036f, 0.036f, 6, yellow[0], yellow[1], yellow[2], yellow[3])
+                pushTube(out, Vec3(0.56f, 1.56f, -0.32f), Vec3(0.56f, 1.56f, 0.48f), 0.036f, 0.036f, 6, yellow[0], yellow[1], yellow[2], yellow[3])
+                pushTube(out, Vec3(-0.56f, 1.56f, 0.48f), Vec3(-0.64f, 0.90f, 1.04f), 0.036f, 0.036f, 6, yellow[0], yellow[1], yellow[2], yellow[3])
+                pushTube(out, Vec3(0.56f, 1.56f, 0.48f), Vec3(0.64f, 0.90f, 1.04f), 0.036f, 0.036f, 6, yellow[0], yellow[1], yellow[2], yellow[3])
+                // High desert wing spoiler
+                pushBox(out, -0.58f, 1.38f, -1.68f, 0.06f, 0.48f, 0.24f, dark[0], dark[1], dark[2], dark[3])
+                pushBox(out, 0.58f, 1.38f, -1.68f, 0.06f, 0.48f, 0.24f, dark[0], dark[1], dark[2], dark[3])
+                pushRotatedBox(out, 0f, 1.62f, -1.72f, 1.68f, 0.06f, 0.36f, -0.22f, yellow[0], yellow[1], yellow[2], yellow[3])
+                // Exposed rear chrome V8 + twin exhaust headers
+                pushBox(out, 0f, 1.04f, -1.26f, 0.72f, 0.36f, 0.80f, chrome[0], chrome[1], chrome[2], chrome[3])
+                pushTube(out, Vec3(-0.34f, 0.88f, -1.70f), Vec3(-0.34f, 0.82f, -2.06f), 0.07f, 0.07f, 8, chrome[0], chrome[1], chrome[2], chrome[3])
+                pushTube(out, Vec3(0.34f, 0.88f, -1.70f), Vec3(0.34f, 0.82f, -2.06f), 0.07f, 0.07f, 8, chrome[0], chrome[1], chrome[2], chrome[3])
+                pushCylinder(out, -0.60f, 0.80f, -1.86f, 0.11f, 0.06f, 10, 'z', tail[0], tail[1], tail[2], tail[3])
+                pushCylinder(out, 0.60f, 0.80f, -1.86f, 0.11f, 0.06f, 10, 'z', tail[0], tail[1], tail[2], tail[3])
             }
         }
         return uploadInterleaved(out.toArray(), 10, listOf(3, 3, 4))
