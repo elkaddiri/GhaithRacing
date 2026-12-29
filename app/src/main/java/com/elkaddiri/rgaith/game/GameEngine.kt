@@ -1,0 +1,434 @@
+package com.elkaddiri.rgaith.game
+
+import com.elkaddiri.rgaith.math.MathUtil
+import com.elkaddiri.rgaith.math.Vec3
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.random.Random
+
+enum class RaceState {
+    TITLE, COUNTDOWN, RACING, PAUSED, FINISHED
+}
+
+class CarEntity(
+    val id: Int,
+    val isPlayer: Boolean,
+    val archetype: Int, // -1 = player teal buggy, 0 = armored SUV, 1 = muscle coupe, 2 = rusty buggy
+    val hasFlag: Boolean,
+    val flagColor: FloatArray,
+    var s: Float,
+    var lateral: Float,
+    var lap: Int = 1,
+    var speed: Float = 0f,          // m/s
+    var steerAngle: Float = 0f,     // radians
+    var lateralVel: Float = 0f,
+    var headingOffset: Float = 0f,  // visual yaw drift angle
+    var wheelSpin: Float = 0f,
+    var pitch: Float = 0f,
+    var slopePitch: Float = 0f,
+    var roll: Float = 0f,
+    var wetness: Float = 0f,
+    var pos: Vec3 = Vec3(),
+    var yaw: Float = 0f,
+    var inWater: Boolean = false,
+    var finished: Boolean = false,
+    var finishTime: Float = 0f,
+    var aiTargetLat: Float = 0f,
+    var aiBaseSpeed: Float = 45f,
+    var aiLaneTimer: Float = 0f
+) {
+    fun progress(trackLen: Float): Float = (lap - 1) * trackLen + s
+}
+
+data class HudSnapshot(
+    val state: RaceState,
+    val rank: Int,
+    val totalCars: Int,
+    val speedMph: Int,
+    val lap: Int,
+    val totalLaps: Int,
+    val nitro: Float,
+    val isBoosting: Boolean,
+    val countdownValue: Int,
+    val raceTimeSec: Float,
+    val bestTimeSec: Float,
+    val inWater: Boolean,
+    val fogBoost: Float
+)
+
+/**
+ * Core racing simulation: player handling, 5 AI desert racers, laps,
+ * ranking, collisions, nitro boost, and volumetric fog/water zone queries.
+ */
+class GameEngine(val track: DesertTrack = DesertTrack()) {
+    val totalLaps = 3
+    val cars = ArrayList<CarEntity>(6)
+    val player: CarEntity
+
+    var state: RaceState = RaceState.TITLE
+        private set
+
+    var time: Float = 0f
+        private set
+    var raceTime: Float = 0f
+        private set
+    var bestTime: Float = 0f
+    var countdownTimer: Float = 0f
+        private set
+
+    // Input state (updated from UI touch controls — takes priority when active)
+    @Volatile var inputSteer: Float = 0f   // -1 left, +1 right
+    @Volatile var inputBrake: Boolean = false
+    @Volatile var inputBoost: Boolean = false
+
+    // Combined sensor inputs (from SensorController)
+    @Volatile var sensorSteer: Float = 0f
+    @Volatile var sensorBrake: Boolean = false
+    @Volatile var sensorBoost: Boolean = false
+    @Volatile var ambientDaylight: Float = 0.55f
+
+    // Optional haptic event hooks (wired by MainActivity to SensorController)
+    var onImpact: ((Float) -> Unit)? = null
+    var onWaterRumble: (() -> Unit)? = null
+    var onLapComplete: (() -> Unit)? = null
+
+    var nitro: Float = 1.0f
+        private set
+    var currentFogBoost: Float = 0.25f
+        private set
+
+    private val rng = Random(2026)
+
+    init {
+        // Player starts 4th on grid so the pack of rival cars is visible ahead!
+        player = CarEntity(
+            id = 0,
+            isPlayer = true,
+            archetype = -1,
+            hasFlag = true,
+            flagColor = floatArrayOf(0.86f, 0.14f, 0.11f),
+            s = 8f,
+            lateral = 0f
+        )
+        cars.add(player)
+
+        // 5 AI opponents
+        val rivalSpecs = listOf(
+            Triple(0, 32f, -3.2f),  // Armored SUV ahead left with red flag
+            Triple(1, 40f, 2.8f),   // Dark muscle coupe ahead
+            Triple(2, 24f, 4.1f),   // Rusty hot-rod buggy ahead right
+            Triple(0, 14f, -4.4f),  // Armored SUV nearby left
+            Triple(2, 2f, 3.6f)     // Hot-rod buggy slightly behind right
+        )
+        rivalSpecs.forEachIndexed { idx, (arch, startS, lat) ->
+            val car = CarEntity(
+                id = idx + 1,
+                isPlayer = false,
+                archetype = arch,
+                hasFlag = (arch == 0),
+                flagColor = if (idx == 0) floatArrayOf(0.82f, 0.12f, 0.10f) else floatArrayOf(0.75f, 0.22f, 0.12f),
+                s = startS,
+                lateral = lat,
+                aiTargetLat = lat,
+                aiBaseSpeed = 42.5f + (idx % 3) * 2.8f
+            )
+            cars.add(car)
+        }
+        syncAllCarTransforms()
+    }
+
+    fun startRace() {
+        raceTime = 0f
+        nitro = 1.0f
+        countdownTimer = 2.6f
+        state = RaceState.COUNTDOWN
+        player.s = 8f
+        player.lateral = 0f
+        player.lap = 1
+        player.speed = 0f
+        player.steerAngle = 0f
+        player.headingOffset = 0f
+        player.finished = false
+        player.finishTime = 0f
+
+        val startS = floatArrayOf(30f, 38f, 22f, 15f, 3f)
+        val startL = floatArrayOf(-3.2f, 2.8f, 4.1f, -4.4f, 3.6f)
+        for (i in 1 until cars.size) {
+            val c = cars[i]
+            c.s = startS[i - 1]
+            c.lateral = startL[i - 1]
+            c.aiTargetLat = startL[i - 1]
+            c.lap = 1
+            c.speed = 0f
+            c.steerAngle = 0f
+            c.headingOffset = 0f
+            c.finished = false
+            c.finishTime = 0f
+        }
+        syncAllCarTransforms()
+    }
+
+    fun togglePause() {
+        state = when (state) {
+            RaceState.RACING -> RaceState.PAUSED
+            RaceState.PAUSED -> RaceState.RACING
+            else -> state
+        }
+    }
+
+    fun returnToTitle() {
+        state = RaceState.TITLE
+    }
+
+    fun step(rawDt: Float) {
+        val dt = rawDt.coerceIn(0.001f, 0.05f)
+        time += dt
+
+        when (state) {
+            RaceState.TITLE -> {
+                // Slow cinematic demo cruise in title screen
+                for (c in cars) {
+                    c.speed = 32f
+                    advanceCarAlongTrack(c, c.speed * dt)
+                    c.wheelSpin += c.speed * dt * 2.1f
+                }
+                syncAllCarTransforms()
+                return
+            }
+            RaceState.PAUSED -> return
+            RaceState.COUNTDOWN -> {
+                countdownTimer -= dt
+                if (countdownTimer <= 0f) {
+                    state = RaceState.RACING
+                }
+                syncAllCarTransforms()
+                return
+            }
+            RaceState.FINISHED -> {
+                // Gently coast to a stop
+                for (c in cars) {
+                    c.speed *= (1f - 1.5f * dt)
+                    advanceCarAlongTrack(c, c.speed * dt)
+                    c.wheelSpin += c.speed * dt * 2.1f
+                }
+                syncAllCarTransforms()
+                return
+            }
+            RaceState.RACING -> {
+                raceTime += dt
+            }
+        }
+
+        // Player physics
+        updatePlayer(dt)
+
+        // AI opponents
+        for (i in 1 until cars.size) {
+            updateAI(cars[i], dt)
+        }
+
+        // Car-to-car soft bounce collisions
+        resolveCollisions()
+
+        syncAllCarTransforms()
+
+        // Smooth volumetric fog boost factor based on track zone
+        val targetFog = track.sampleAtS(player.s).fogFactor
+        currentFogBoost = MathUtil.lerp(currentFogBoost, targetFog, dt * 1.4f)
+    }
+
+    private fun updatePlayer(dt: Float) {
+        val sample = track.sampleAtS(player.s)
+        val absLat = abs(player.lateral)
+        val offRoad = absLat > sample.halfWidth - 1.1f
+        val isWater = sample.waterDepth > 0.08f
+        player.inWater = isWater
+        player.wetness = MathUtil.lerp(player.wetness, if (isWater) 1f else 0f, dt * (if (isWater) 2.5f else 0.14f))
+        if (isWater && player.speed > 18f) {
+            onWaterRumble?.invoke()
+        }
+
+        // Seamless touch override over live phone sensors
+        val effectiveSteer = if (abs(inputSteer) > 0.05f) inputSteer else sensorSteer
+        val effectiveBrake = inputBrake || sensorBrake
+        val effectiveBoost = inputBoost || sensorBoost
+
+        // Nitro boost management
+        val isBoosting = effectiveBoost && nitro > 0.02f && !effectiveBrake
+        if (isBoosting) {
+            nitro = (nitro - 0.34f * dt).coerceAtLeast(0f)
+        } else {
+            nitro = (nitro + 0.11f * dt).coerceAtMost(1f)
+        }
+
+        val maxSpeed = (if (isBoosting) 62f else 50.5f) *
+            (if (isWater) 0.90f else 1.0f) *
+            (if (offRoad) 0.78f else 1.0f)
+
+        val accel = if (isBoosting) 36f else 22f
+        if (effectiveBrake) {
+            player.speed = (player.speed - 34f * dt).coerceAtLeast(10f)
+        } else if (player.speed < maxSpeed) {
+            player.speed = (player.speed + accel * dt).coerceAtMost(maxSpeed)
+        } else {
+            player.speed = MathUtil.lerp(player.speed, maxSpeed, dt * 3.0f)
+        }
+
+        // Steering responsiveness + slight drift feel
+        val targetSteer = MathUtil.clamp(effectiveSteer, -1f, 1f) * 0.42f
+        player.steerAngle = MathUtil.lerp(player.steerAngle, targetSteer, dt * 9.0f)
+
+        val latTargetVel = effectiveSteer * (14.5f + player.speed * 0.16f)
+        player.lateralVel = MathUtil.lerp(player.lateralVel, latTargetVel, dt * 7.2f)
+        player.lateral += player.lateralVel * dt
+
+        // Soft canyon rock wall bounce + haptic impact
+        val wallLimit = sample.halfWidth - 1.15f
+        if (player.lateral > wallLimit) {
+            player.lateral = wallLimit
+            player.lateralVel = -abs(player.lateralVel) * 0.35f
+            player.speed *= 0.95f
+            onImpact?.invoke(0.65f)
+        } else if (player.lateral < -wallLimit) {
+            player.lateral = -wallLimit
+            player.lateralVel = abs(player.lateralVel) * 0.35f
+            player.speed *= 0.95f
+            onImpact?.invoke(0.65f)
+        }
+
+        player.headingOffset = MathUtil.lerp(player.headingOffset, effectiveSteer * 0.22f, dt * 8.0f)
+        player.roll = MathUtil.lerp(player.roll, -effectiveSteer * 0.085f, dt * 8.0f)
+        player.pitch = MathUtil.lerp(player.pitch, if (isBoosting) -0.045f else if (effectiveBrake) 0.055f else 0f, dt * 7.0f)
+
+        advanceCarAlongTrack(player, player.speed * dt)
+        player.wheelSpin += player.speed * dt * 2.15f
+    }
+
+    private fun updateAI(car: CarEntity, dt: Float) {
+        val sample = track.sampleAtS(car.s)
+        car.inWater = sample.waterDepth > 0.08f
+        car.wetness = MathUtil.lerp(car.wetness, if (car.inWater) 1f else 0f, dt * (if (car.inWater) 2.5f else 0.14f))
+
+        car.aiLaneTimer -= dt
+        if (car.aiLaneTimer <= 0f) {
+            car.aiLaneTimer = 1.6f + rng.nextFloat() * 2.4f
+            car.aiTargetLat = (rng.nextFloat() * 1.4f - 0.7f) * (sample.halfWidth - 2.2f)
+        }
+
+        // Gentle rubber-banding so the desert pack stays exciting and cinematic!
+        val playerProg = player.progress(track.totalLength)
+        val aiProg = car.progress(track.totalLength)
+        val gap = playerProg - aiProg // positive means player is ahead
+        val rubberBand = MathUtil.clamp(gap * 0.075f, -5.5f, 8.5f)
+        val targetSpeed = (car.aiBaseSpeed + rubberBand) * (if (car.inWater) 0.91f else 1f)
+        car.speed = MathUtil.lerp(car.speed, targetSpeed, dt * 2.1f)
+
+        val latDiff = car.aiTargetLat - car.lateral
+        val latStep = MathUtil.clamp(latDiff * 1.8f, -7.5f, 7.5f)
+        car.lateral += latStep * dt
+        car.lateral = MathUtil.clamp(car.lateral, -(sample.halfWidth - 1.8f), sample.halfWidth - 1.8f)
+
+        car.steerAngle = MathUtil.clamp(latDiff * 0.08f, -0.3f, 0.3f)
+        car.headingOffset = MathUtil.lerp(car.headingOffset, car.steerAngle * 0.5f, dt * 5f)
+        car.roll = MathUtil.lerp(car.roll, -car.steerAngle * 0.14f, dt * 5f)
+
+        advanceCarAlongTrack(car, car.speed * dt)
+        car.wheelSpin += car.speed * dt * 2.1f
+    }
+
+    private fun advanceCarAlongTrack(car: CarEntity, ds: Float) {
+        car.s += ds
+        if (car.s >= track.totalLength) {
+            car.s -= track.totalLength
+            if (state == RaceState.RACING && !car.finished) {
+                car.lap++
+                if (car.lap > totalLaps) {
+                    car.finished = true
+                    car.finishTime = raceTime
+                    if (car.isPlayer) {
+                        onLapComplete?.invoke()
+                        if (bestTime == 0f || raceTime < bestTime) bestTime = raceTime
+                        state = RaceState.FINISHED
+                    } else {
+                        // Ignore AI finish
+                    }
+                } else if (car.isPlayer) {
+                    onLapComplete?.invoke()
+                }
+            }
+        }
+    }
+
+    private fun resolveCollisions() {
+        for (i in 0 until cars.size) {
+            for (j in i + 1 until cars.size) {
+                val a = cars[i]; val b = cars[j]
+                var ds = a.s - b.s
+                if (ds > track.totalLength * 0.5f) ds -= track.totalLength
+                if (ds < -track.totalLength * 0.5f) ds += track.totalLength
+                val dl = a.lateral - b.lateral
+                if (abs(ds) < 4.3f && abs(dl) < 2.25f) {
+                    val push = (2.25f - abs(dl)) * 0.55f * (if (dl >= 0f) 1f else -1f)
+                    a.lateral += push
+                    b.lateral -= push
+                    if (a.isPlayer) {
+                        a.speed *= 0.96f
+                        onImpact?.invoke(0.95f)
+                    }
+                    if (b.isPlayer) {
+                        b.speed *= 0.96f
+                        onImpact?.invoke(0.95f)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun syncAllCarTransforms() {
+        for (c in cars) {
+            val sample = track.sampleAtS(c.s)
+            val gy = track.getGroundHeight(c.s, c.lateral)
+            val bounce = sin(time * 12f + c.id * 1.7f) * 0.032f * (c.speed / 45f)
+            c.pos.set(
+                sample.center.x + sample.right.x * c.lateral,
+                gy + bounce,
+                sample.center.z + sample.right.z * c.lateral
+            )
+            c.yaw = sample.yaw - c.headingOffset
+            // Match real 3D track slope angle so climbing hills and dipping into the oasis river feels grounded
+            val horiz = kotlin.math.sqrt(sample.forward.x * sample.forward.x + sample.forward.z * sample.forward.z).coerceAtLeast(1e-4f)
+            val slopePitch = -kotlin.math.atan2(sample.forward.y, horiz)
+            c.slopePitch = MathUtil.lerp(c.slopePitch, slopePitch, 0.28f)
+        }
+    }
+
+    fun getPlayerRank(): Int {
+        val pProg = player.progress(track.totalLength)
+        var rank = 1
+        for (i in 1 until cars.size) {
+            if (cars[i].progress(track.totalLength) > pProg) rank++
+        }
+        return rank
+    }
+
+    fun getSnapshot(): HudSnapshot {
+        val mph = (player.speed * 2.23694f).toInt().coerceAtLeast(0)
+        val cd = kotlin.math.ceil(countdownTimer).toInt().coerceIn(0, 3)
+        return HudSnapshot(
+            state = state,
+            rank = getPlayerRank(),
+            totalCars = cars.size,
+            speedMph = mph,
+            lap = player.lap.coerceAtMost(totalLaps),
+            totalLaps = totalLaps,
+            nitro = nitro,
+            isBoosting = (inputBoost || sensorBoost) && nitro > 0.02f && state == RaceState.RACING,
+            countdownValue = cd,
+            raceTimeSec = raceTime,
+            bestTimeSec = bestTime,
+            inWater = player.inWater,
+            fogBoost = currentFogBoost
+        )
+    }
+}

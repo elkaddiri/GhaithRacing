@@ -1,0 +1,998 @@
+package com.elkaddiri.rgaith.gl
+
+import android.opengl.GLES30
+import android.util.Log
+
+class ShaderProgram(vertexSrc: String, fragmentSrc: String, private val name: String) {
+    val id: Int
+    private val uniformCache = HashMap<String, Int>()
+
+    init {
+        val vs = compile(GLES30.GL_VERTEX_SHADER, vertexSrc, "$name.vert")
+        val fs = compile(GLES30.GL_FRAGMENT_SHADER, fragmentSrc, "$name.frag")
+        id = GLES30.glCreateProgram()
+        GLES30.glAttachShader(id, vs)
+        GLES30.glAttachShader(id, fs)
+        GLES30.glLinkProgram(id)
+        val status = IntArray(1)
+        GLES30.glGetProgramiv(id, GLES30.GL_LINK_STATUS, status, 0)
+        if (status[0] == 0) {
+            val log = GLES30.glGetProgramInfoLog(id)
+            GLES30.glDeleteProgram(id)
+            Log.e("GhaithShader", "Link error in $name: $log")
+            throw RuntimeException("Shader link error in $name: $log")
+        }
+        GLES30.glDeleteShader(vs)
+        GLES30.glDeleteShader(fs)
+    }
+
+    private fun compile(type: Int, src: String, label: String): Int {
+        val s = GLES30.glCreateShader(type)
+        GLES30.glShaderSource(s, src)
+        GLES30.glCompileShader(s)
+        val status = IntArray(1)
+        GLES30.glGetShaderiv(s, GLES30.GL_COMPILE_STATUS, status, 0)
+        if (status[0] == 0) {
+            val log = GLES30.glGetShaderInfoLog(s)
+            GLES30.glDeleteShader(s)
+            Log.e("GhaithShader", "Compile error in $label: $log")
+            throw RuntimeException("Shader compile error in $label: $log")
+        }
+        return s
+    }
+
+    fun use() {
+        GLES30.glUseProgram(id)
+    }
+
+    fun loc(name: String): Int = uniformCache.getOrPut(name) {
+        GLES30.glGetUniformLocation(id, name)
+    }
+
+    fun setMat4(name: String, m: FloatArray) {
+        val l = loc(name)
+        if (l >= 0) GLES30.glUniformMatrix4fv(l, 1, false, m, 0)
+    }
+
+    fun setVec2(name: String, x: Float, y: Float) {
+        val l = loc(name)
+        if (l >= 0) GLES30.glUniform2f(l, x, y)
+    }
+
+    fun setVec3(name: String, x: Float, y: Float, z: Float) {
+        val l = loc(name)
+        if (l >= 0) GLES30.glUniform3f(l, x, y, z)
+    }
+
+    fun setFloat(name: String, v: Float) {
+        val l = loc(name)
+        if (l >= 0) GLES30.glUniform1f(l, v)
+    }
+
+    fun setInt(name: String, v: Int) {
+        val l = loc(name)
+        if (l >= 0) GLES30.glUniform1i(l, v)
+    }
+}
+
+object Shaders {
+
+    /**
+     * Common GLSL helpers: ACES filmic tone mapping, Cook-Torrance GGX PBR, and 3x3 PCF shadow sampling.
+     */
+    private const val PBR_COMMON = """
+const float PI = 3.14159265359;
+
+vec3 toLinear(vec3 c) {
+    return pow(max(c, vec3(0.0)), vec3(2.2));
+}
+
+vec3 acesToneMap(vec3 x) {
+    const float a = 2.51;
+    const float b = 0.03;
+    const float c = 2.43;
+    const float d = 0.59;
+    const float e = 0.14;
+    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+}
+
+vec3 envSkyColor(vec3 dir, vec3 sunDir, float fogBoost) {
+    float elev = clamp(dir.y, -0.1, 1.0);
+    vec3 groundBounce = vec3(0.28, 0.15, 0.08);
+    vec3 horizon = mix(vec3(0.95, 0.60, 0.28), vec3(1.02, 0.72, 0.36), fogBoost);
+    vec3 midSky  = mix(vec3(0.76, 0.52, 0.36), vec3(0.84, 0.60, 0.38), fogBoost);
+    vec3 zenith  = vec3(0.22, 0.40, 0.68);
+    vec3 col = mix(horizon, midSky, smoothstep(0.0, 0.24, elev));
+    col = mix(col, zenith, smoothstep(0.18, 0.85, elev));
+    col = mix(groundBounce, col, smoothstep(-0.08, 0.04, dir.y));
+    float sunDot = max(dot(normalize(dir), sunDir), 0.0);
+    col += vec3(1.6, 1.15, 0.65) * (pow(sunDot, 16.0) * 0.45 + pow(sunDot, 128.0) * 1.4);
+    return col;
+}
+
+float distributionGGX(vec3 N, vec3 H, float roughness) {
+    float a = roughness * roughness;
+    float a2 = a * a;
+    float NdotH = max(dot(N, H), 0.0);
+    float denom = (NdotH * NdotH * (a2 - 1.0) + 1.0);
+    return a2 / max(PI * denom * denom, 0.0001);
+}
+
+float geometrySchlickGGX(float NdotV, float roughness) {
+    float r = roughness + 1.0;
+    float k = (r * r) / 8.0;
+    return NdotV / (NdotV * (1.0 - k) + k);
+}
+
+float geometrySmith(vec3 N, vec3 V, vec3 L, float roughness) {
+    return geometrySchlickGGX(max(dot(N, V), 0.0), roughness) *
+           geometrySchlickGGX(max(dot(N, L), 0.0), roughness);
+}
+
+vec3 fresnelSchlick(float cosTheta, vec3 F0) {
+    return F0 + (1.0 - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
+}
+
+vec3 cookTorrance(vec3 N, vec3 V, vec3 L, vec3 albedo, float metallic, float roughness, vec3 sunRadiance) {
+    vec3 H = normalize(V + L);
+    float NdotL = max(dot(N, L), 0.0);
+    float NdotV = max(dot(N, V), 0.0);
+    if (NdotL <= 0.0) return vec3(0.0);
+
+    vec3 F0 = mix(vec3(0.04), albedo, metallic);
+    float NDF = distributionGGX(N, H, roughness);
+    float G   = geometrySmith(N, V, L, roughness);
+    vec3  F   = fresnelSchlick(max(dot(H, V), 0.0), F0);
+
+    vec3 spec = (NDF * G * F) / max(4.0 * NdotV * NdotL, 0.001);
+    vec3 kD = (vec3(1.0) - F) * (1.0 - metallic);
+    return (kD * albedo / PI + spec) * sunRadiance * NdotL;
+}
+
+float sampleShadowPCF(sampler2D shadowMap, vec4 lightSpacePos, vec3 N, vec3 L) {
+    vec3 proj = lightSpacePos.xyz / max(lightSpacePos.w, 0.0001);
+    proj = proj * 0.5 + 0.5;
+    if (proj.z > 1.0 || proj.x < 0.0 || proj.x > 1.0 || proj.y < 0.0 || proj.y > 1.0) {
+        return 1.0;
+    }
+    float bias = max(0.0032 * (1.0 - max(dot(N, L), 0.0)), 0.0009);
+    vec2 texel = vec2(1.0) / vec2(textureSize(shadowMap, 0));
+    float shadow = 0.0;
+    for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+            float d = texture(shadowMap, proj.xy + vec2(float(x), float(y)) * texel * 1.25).r;
+            shadow += (proj.z - bias > d) ? 0.0 : 1.0;
+        }
+    }
+    return shadow / 9.0;
+}
+"""
+
+    /**
+     * 0. Shadow Map Depth Pass Shader
+     */
+    const val SHADOW_VERT = """#version 300 es
+precision highp float;
+layout(location = 0) in vec3 aPos;
+uniform mat4 uLightSpaceMVP;
+void main() {
+    gl_Position = uLightSpaceMVP * vec4(aPos, 1.0);
+}
+"""
+
+    const val SHADOW_FRAG = """#version 300 es
+precision highp float;
+void main() {
+    // Hardware writes depth automatically
+}
+"""
+
+    /**
+     * 1. Physically Inspired Rayleigh + Mie Desert Sunset Sky Dome
+     */
+    const val SKY_VERT = """#version 300 es
+precision highp float;
+layout(location = 0) in vec3 aPos;
+uniform mat4 uViewProj;
+out vec3 vDir;
+void main() {
+    vDir = normalize(aPos);
+    vec4 p = uViewProj * vec4(aPos, 1.0);
+    gl_Position = p.xyww;
+}
+"""
+
+    const val SKY_FRAG = """#version 300 es
+precision highp float;
+in vec3 vDir;
+uniform vec3 uSunDir;
+uniform float uTime;
+uniform float uFogBoost;
+out vec4 fragColor;
+
+float hash21(vec2 p) {
+    p = fract(p * vec2(127.1, 311.7));
+    p += dot(p, p + 34.5);
+    return fract(p.x * p.y);
+}
+
+float noise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(
+        mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
+        mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),
+        u.y
+    );
+}
+
+void main() {
+    vec3 dir = normalize(vDir);
+    vec3 sunDir = normalize(uSunDir);
+    float elev = clamp(dir.y, 0.0, 1.0);
+
+    // Rayleigh atmospheric gradient
+    vec3 horizon = mix(vec3(1.15, 0.62, 0.25), vec3(1.25, 0.78, 0.34), uFogBoost);
+    vec3 midSky  = mix(vec3(0.72, 0.44, 0.30), vec3(0.84, 0.56, 0.32), uFogBoost);
+    vec3 zenith  = vec3(0.11, 0.26, 0.56);
+
+    vec3 col = mix(horizon, midSky, smoothstep(0.0, 0.22, elev));
+    col = mix(col, zenith, smoothstep(0.16, 0.78, elev));
+
+    // Soft wispy desert cirrus clouds lit from underneath by sunset
+    if (elev > 0.04) {
+        vec2 cuv = dir.xz / (elev + 0.18) * 1.45 + vec2(uTime * 0.008, -uTime * 0.005);
+        float c = noise(cuv) * 0.55 + noise(cuv * 2.3 + 4.1) * 0.30 + noise(cuv * 5.2 - 1.7) * 0.15;
+        float cloudMask = smoothstep(0.56, 0.84, c) * smoothstep(0.04, 0.22, elev) * (1.0 - smoothstep(0.55, 0.95, elev));
+        float sunLit = pow(max(dot(dir, sunDir), 0.0), 3.0);
+        vec3 cloudCol = mix(vec3(0.66, 0.45, 0.38), vec3(1.45, 0.96, 0.52), sunLit * 0.8 + 0.25);
+        col = mix(col, cloudCol, cloudMask * 0.45);
+    }
+
+    // Mie scattering sun corona + crisp bright solar disc
+    float mu = max(dot(dir, sunDir), 0.0);
+    float mieBroad = pow(mu, 6.0) * 0.52;
+    float mieTight = pow(mu, 48.0) * 0.95;
+    float disc = smoothstep(0.9958, 0.9982, mu) * 3.8;
+    col += vec3(1.35, 0.92, 0.46) * mieBroad + vec3(1.6, 1.25, 0.76) * mieTight + vec3(3.0, 2.8, 2.2) * disc;
+
+    // Volumetric golden god-rays fanning through canyon haze
+    float rayAngle = atan(dir.y - sunDir.y, dir.x - sunDir.x);
+    float rays = 0.5 + 0.5 * sin(rayAngle * 15.0 + uTime * 0.1);
+    rays *= 0.5 + 0.5 * sin(rayAngle * 27.0 - uTime * 0.07);
+    float rayMask = pow(mu, 4.5) * (1.0 - smoothstep(0.06, 0.72, elev));
+    col += vec3(1.25, 0.86, 0.40) * rays * rayMask * (0.28 + 0.38 * uFogBoost);
+
+    // Lower desert dust band
+    float dustBand = exp(-elev * 10.0);
+    col = mix(col, vec3(1.05, 0.64, 0.30), dustBand * (0.48 + 0.28 * uFogBoost));
+
+    fragColor = vec4(col, 1.0);
+}
+"""
+
+    /**
+     * 2. PBR Normal-Mapped Desert Terrain, Stratified Cliffs, Boulders,
+     *    Projected Water Caustics, Real PCF Shadows & Volumetric Dust Fog!
+     */
+    const val TERRAIN_VERT = """#version 300 es
+precision highp float;
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aNormal;
+layout(location = 2) in vec2 aUv;
+layout(location = 3) in vec4 aColor;
+
+uniform mat4 uModel;
+uniform mat4 uViewProj;
+uniform mat4 uLightSpaceMatrix;
+
+out vec3 vWorldPos;
+out vec3 vWorldNormal;
+out vec2 vUv;
+out vec4 vColor;
+out vec4 vLightSpacePos;
+
+void main() {
+    vec4 wp = uModel * vec4(aPos, 1.0);
+    vWorldPos = wp.xyz;
+    vWorldNormal = normalize(mat3(uModel) * aNormal);
+    vUv = aUv;
+    vColor = aColor;
+    vLightSpacePos = uLightSpaceMatrix * wp;
+    gl_Position = uViewProj * wp;
+}
+"""
+
+    const val TERRAIN_FRAG = """#version 300 es
+precision highp float;
+
+in vec3 vWorldPos;
+in vec3 vWorldNormal;
+in vec2 vUv;
+in vec4 vColor;
+in vec4 vLightSpacePos;
+
+uniform sampler2D uRoadAlbedo;
+uniform sampler2D uRoadNormal;
+uniform sampler2D uRoadRough;
+uniform sampler2D uRockAlbedo;
+uniform sampler2D uRockNormal;
+uniform sampler2D uShadowMap;
+
+uniform vec3 uCamPos;
+uniform vec3 uSunDir;
+uniform float uTime;
+uniform float uWaterY;
+uniform float uFogDensity;
+uniform float uFogBoost;
+
+out vec4 fragColor;
+
+$PBR_COMMON
+
+float hash21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+}
+
+float causticPattern(vec2 p, float t) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    float d = 1.0;
+    for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+            vec2 nb = vec2(float(x), float(y));
+            vec2 pt = vec2(hash21(i + nb), hash21(i + nb + 19.7));
+            pt = 0.5 + 0.42 * sin(t * 1.45 + 6.2831 * pt);
+            d = min(d, length(nb + pt - f));
+        }
+    }
+    return pow(clamp(d, 0.0, 1.0), 3.3);
+}
+
+vec3 perturbNormal(vec3 N, vec3 pos, vec2 uv, vec3 mapN, float strength) {
+    vec3 Q1 = dFdx(pos);
+    vec3 Q2 = dFdy(pos);
+    vec2 st1 = dFdx(uv);
+    vec2 st2 = dFdy(uv);
+    float det = st1.x * st2.y - st1.y * st2.x;
+    vec3 T = normalize(abs(det) < 1e-6 ? vec3(1.0, 0.0, 0.0) : (det >= 0.0 ? (Q1 * st2.y - Q2 * st1.y) : (Q2 * st1.y - Q1 * st2.y)));
+    T = normalize(T - N * dot(N, T));
+    vec3 B = cross(N, T);
+    vec3 tbnN = mapN * 2.0 - 1.0;
+    tbnN.xy *= strength;
+    return normalize(T * tbnN.x + B * tbnN.y + N * max(tbnN.z, 0.12));
+}
+
+void main() {
+    vec3 baseN = normalize(vWorldNormal);
+    vec3 V = normalize(uCamPos - vWorldPos);
+    vec3 L = normalize(uSunDir);
+
+    // vColor.a encodes material: 0.0 = cracked road, 1.0 = stratified canyon cliff/boulder, -1.0 = raw painted prop (wood/metal arch)
+    bool isProp = (vColor.a < -0.5);
+    float rockMask = clamp(vColor.a, 0.0, 1.0);
+
+    vec3 albedo;
+    vec3 N;
+    float roughness;
+    float metallic = 0.0;
+
+    if (isProp) {
+        albedo = toLinear(vColor.rgb);
+        N = baseN;
+        roughness = 0.65;
+        metallic = 0.15;
+    } else {
+        // Road UVs along track; Triplanar-ish world rock UVs so tall cliffs never stretch
+        vec2 roadUv = vUv * vec2(1.0, 0.22);
+        vec2 rockUv = vec2((vWorldPos.x * 0.72 + vWorldPos.z * 0.68), vWorldPos.y * 1.15) * 0.055;
+
+        vec3 roadAlb = toLinear(texture(uRoadAlbedo, roadUv).rgb);
+        vec3 roadNrm = texture(uRoadNormal, roadUv).rgb;
+        float roadRgh = texture(uRoadRough, roadUv).r;
+
+        vec3 rockAlb = toLinear(texture(uRockAlbedo, rockUv).rgb);
+        vec3 rockNrm = texture(uRockNormal, rockUv).rgb;
+
+        vec3 Nroad = perturbNormal(baseN, vWorldPos, roadUv, roadNrm, 1.45);
+        vec3 Nrock = perturbNormal(baseN, vWorldPos, rockUv, rockNrm, 2.35);
+
+        albedo = mix(roadAlb * toLinear(vColor.rgb) * 1.65, rockAlb * 1.05, rockMask);
+        N = normalize(mix(Nroad, Nrock, rockMask));
+        roughness = mix(roadRgh, 0.88, rockMask);
+
+        // Subtle wind-blown golden sand dusting on flat upward-facing cliff ledges
+        float ledgeDust = smoothstep(0.55, 0.90, baseN.y) * rockMask;
+        albedo = mix(albedo, toLinear(vec3(0.78, 0.50, 0.28)), ledgeDust * 0.45);
+    }
+
+    // Wet shoreline darkening + lower roughness (specular mud glints near oasis!)
+    float waterDepth = max(uWaterY - vWorldPos.y, 0.0);
+    float wetMask = 1.0 - smoothstep(-0.05, 1.05, vWorldPos.y - uWaterY);
+    if (!isProp) {
+        albedo *= mix(1.0, 0.48, wetMask);
+        roughness = mix(roughness, 0.18, wetMask);
+    }
+
+    // Real-time directional soft shadow from cars, wheels, arches & cliff overhangs!
+    float shadow = sampleShadowPCF(uShadowMap, vLightSpacePos, baseN, L);
+
+    vec3 sunRadiance = vec3(3.1, 2.15, 1.25);
+    vec3 direct = cookTorrance(N, V, L, albedo, metallic, roughness, sunRadiance) * shadow;
+
+    // Hemisphere sky ambient (warm golden bounce from sand, cool sky from zenith)
+    float hemi = 0.5 + 0.5 * N.y;
+    vec3 ambientSky = mix(vec3(0.24, 0.11, 0.05), vec3(0.42, 0.34, 0.30), hemi);
+    vec3 ambient = albedo * ambientSky * (0.72 + 0.28 * shadow);
+
+    // Subtle sky sheen on wet desert mud & rock faces
+    vec3 R = reflect(-V, N);
+    float fresnel = pow(1.0 - max(dot(N, V), 0.0), 4.0);
+    vec3 envRefl = envSkyColor(R, L, uFogBoost) * fresnel * (1.0 - roughness) * 0.55;
+
+    vec3 col = ambient + direct + envRefl;
+
+    // Projected animated Voronoi water caustics onto submerged riverbed & boulders!
+    if (waterDepth > 0.005 && !isProp) {
+        vec2 cuv = vWorldPos.xz * 0.65;
+        float c1 = causticPattern(cuv + vec2(uTime * 0.20, uTime * 0.12), uTime);
+        float c2 = causticPattern(cuv * 1.48 - vec2(uTime * 0.16, -uTime * 0.22), uTime * 1.18);
+        float caustic = clamp((c1 + c2) * 1.75, 0.0, 1.5);
+        float fade = smoothstep(0.0, 0.10, waterDepth) * (1.0 - smoothstep(1.3, 3.2, waterDepth));
+        col += vec3(1.55, 1.25, 0.72) * caustic * fade * (0.45 + 0.55 * shadow);
+        col = mix(col, vec3(0.11, 0.15, 0.14), clamp(waterDepth * 0.26, 0.0, 0.48));
+    }
+
+    // Physically inspired height + distance volumetric desert fog with golden Mie sun scatter
+    float dist = length(vWorldPos - uCamPos);
+    float heightAtten = exp(-max(vWorldPos.y - uCamPos.y + 3.0, 0.0) * 0.032);
+    float fogFactor = 1.0 - exp(-dist * uFogDensity * (1.0 + 0.90 * uFogBoost) * (0.62 + 0.58 * heightAtten));
+    fogFactor = clamp(fogFactor, 0.0, 0.96);
+
+    vec3 viewDir = normalize(vWorldPos - uCamPos);
+    float sunScatter = pow(max(dot(viewDir, L), 0.0), 5.5);
+    vec3 fogColor = mix(vec3(0.76, 0.44, 0.20), vec3(1.38, 0.92, 0.44), sunScatter * 0.80 + 0.14 * uFogBoost);
+    col = mix(col, fogColor, fogFactor);
+
+    fragColor = vec4(col, 1.0);
+}
+"""
+
+    /**
+     * 3. Realistic Oasis Water Surface: animated ripples, crisp Fresnel sky reflections, caustics & shoreline foam.
+     */
+    const val WATER_VERT = """#version 300 es
+precision highp float;
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec2 aUv;
+uniform mat4 uViewProj;
+uniform float uTime;
+out vec3 vWorldPos;
+out vec2 vUv;
+void main() {
+    vec3 p = aPos;
+    p.y += sin(p.x * 0.72 + uTime * 2.5) * 0.038 + cos(p.z * 0.60 - uTime * 2.0) * 0.032;
+    vWorldPos = p;
+    vUv = aUv;
+    gl_Position = uViewProj * vec4(p, 1.0);
+}
+"""
+
+    const val WATER_FRAG = """#version 300 es
+precision highp float;
+in vec3 vWorldPos;
+in vec2 vUv;
+uniform vec3 uCamPos;
+uniform vec3 uSunDir;
+uniform float uTime;
+uniform float uFogDensity;
+uniform float uFogBoost;
+out vec4 fragColor;
+
+$PBR_COMMON
+
+float hash21(vec2 p) {
+    p = fract(p * vec2(234.34, 435.345));
+    p += dot(p, p + 34.23);
+    return fract(p.x * p.y);
+}
+
+float caustic(vec2 p, float t) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    float d = 1.0;
+    for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+            vec2 nb = vec2(float(x), float(y));
+            vec2 pt = vec2(hash21(i + nb), hash21(i + nb + 11.3));
+            pt = 0.5 + 0.4 * sin(t * 1.7 + 6.2831 * pt);
+            d = min(d, length(nb + pt - f));
+        }
+    }
+    return pow(clamp(d, 0.0, 1.0), 3.7);
+}
+
+void main() {
+    vec3 V = normalize(uCamPos - vWorldPos);
+    vec3 L = normalize(uSunDir);
+
+    // Multi-frequency ripple normal
+    float nx = cos(vWorldPos.x * 0.95 + uTime * 2.3) * 0.075 +
+               sin(vWorldPos.z * 1.45 - uTime * 1.8) * 0.055 +
+               cos((vWorldPos.x - vWorldPos.z) * 2.8 + uTime * 3.1) * 0.025;
+    float nz = sin(vWorldPos.z * 0.90 - uTime * 2.6) * 0.075 +
+               cos(vWorldPos.x * 1.25 + uTime * 1.6) * 0.055 +
+               sin((vWorldPos.x + vWorldPos.z) * 2.5 - uTime * 2.9) * 0.025;
+    vec3 N = normalize(vec3(nx, 1.0, nz));
+
+    // Accurate water IOR (F0 = 0.02)
+    float cosTheta = max(dot(N, V), 0.0);
+    float fresnel = 0.02 + 0.98 * pow(1.0 - cosTheta, 5.0);
+    fresnel = clamp(fresnel * 1.15 + 0.08, 0.08, 0.92);
+
+    vec3 R = reflect(-V, N);
+    vec3 reflSky = envSkyColor(R, L, uFogBoost);
+    float spec = pow(max(dot(R, L), 0.0), 220.0) * 5.2;
+
+    float c = caustic(vWorldPos.xz * 0.62 + vec2(uTime * 0.16, -uTime * 0.13), uTime);
+    vec3 waterTint = vec3(0.14, 0.16, 0.14);
+    vec3 col = mix(waterTint, reflSky, fresnel) + vec3(1.5, 1.25, 0.78) * (c * 0.85) + vec3(2.8, 2.2, 1.3) * spec;
+
+    // Gentle white edge foam
+    float edgeDist = min(vUv.x, 1.0 - vUv.x);
+    float edgeFade = smoothstep(0.0, 0.12, edgeDist);
+    float foam = (1.0 - smoothstep(0.04, 0.18, edgeDist)) * (0.4 + 0.6 * sin(vWorldPos.z * 2.1 + uTime * 2.0));
+    col = mix(col, vec3(1.1, 0.98, 0.84), clamp(foam * 0.35, 0.0, 0.35));
+
+    float dist = length(vWorldPos - uCamPos);
+    float fogFactor = clamp(1.0 - exp(-dist * uFogDensity * (1.0 + 0.85 * uFogBoost)), 0.0, 0.94);
+    vec3 fogColor = vec3(0.84, 0.50, 0.24);
+    col = mix(col, fogColor, fogFactor);
+
+    float alpha = clamp(0.28 + fresnel * 0.48 + c * 0.24, 0.0, 0.86) * edgeFade;
+    fragColor = vec4(col, alpha);
+}
+"""
+
+    /**
+     * 4. PBR Weathered Vehicle Shader:
+     *    - Procedural rust, scratches, and desert dust patina blended over sculpted bodywork
+     *    - Metallic GGX specular + sky environment reflections on curved teal paint & chrome
+     *    - Emissive glowing round taillights
+     *    - Real-time PCF directional shadow receiving!
+     */
+    const val CAR_VERT = """#version 300 es
+precision highp float;
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aNormal;
+layout(location = 2) in vec4 aColor;
+
+uniform mat4 uModel;
+uniform mat4 uViewProj;
+uniform mat4 uLightSpaceMatrix;
+
+out vec3 vLocalPos;
+out vec3 vWorldPos;
+out vec3 vWorldNormal;
+out vec4 vColor;
+out vec4 vLightSpacePos;
+
+void main() {
+    vLocalPos = aPos;
+    vec4 wp = uModel * vec4(aPos, 1.0);
+    vWorldPos = wp.xyz;
+    vWorldNormal = normalize(mat3(uModel) * aNormal);
+    vColor = aColor;
+    vLightSpacePos = uLightSpaceMatrix * wp;
+    gl_Position = uViewProj * wp;
+}
+"""
+
+    const val CAR_FRAG = """#version 300 es
+precision highp float;
+in vec3 vLocalPos;
+in vec3 vWorldPos;
+in vec3 vWorldNormal;
+in vec4 vColor;
+in vec4 vLightSpacePos;
+
+uniform sampler2D uWeatherTex;
+uniform sampler2D uShadowMap;
+uniform vec3 uCamPos;
+uniform vec3 uSunDir;
+uniform float uFogDensity;
+uniform float uFogBoost;
+uniform float uBrakeGlow;
+uniform float uWetness;
+
+out vec4 fragColor;
+
+$PBR_COMMON
+
+void main() {
+    vec3 N = normalize(vWorldNormal);
+    vec3 V = normalize(uCamPos - vWorldPos);
+    vec3 L = normalize(uSunDir);
+
+    // vColor.a encodes material:
+    //  0.00 = glowing taillight lens
+    //  0.20 = muddy rubber tire
+    //  0.48 = dark matte chassis / louver / exhaust bore
+    //  0.68 = weathered chrome / steel rim / rollbar
+    //  0.85+ = painted weathered metal bodywork (receives procedural rust + dust)
+    float mat = vColor.a;
+    vec3 baseCol = toLinear(vColor.rgb);
+
+    // Triplanar-style weathering sample in vehicle local coordinates so rust wraps seamlessly!
+    vec2 wUv = vLocalPos.xz * 0.42 + vLocalPos.xy * 0.35;
+    vec3 wTex = texture(uWeatherTex, wUv).rgb;
+    float rustMask = wTex.r;
+    float scratch = wTex.g;
+    float dustMask = wTex.b;
+
+    if (mat < 0.08) {
+        // Hot emissive taillight cluster:
+        //  baseCol.r > 0.8 & g < 0.3 -> Red brake/tail lamp
+        //  baseCol.r > 0.8 & g > 0.4 & b < 0.2 -> Amber turn signal
+        //  otherwise -> White reverse lamp
+        float isBrake = (baseCol.g < 0.22) ? 1.0 : 0.0;
+        float pulse = mix(1.05, 1.65 + uBrakeGlow * 3.8, isBrake);
+        vec3 col = baseCol * pulse;
+        fragColor = vec4(col, 1.0);
+        return;
+    }
+
+    float metallic = 0.08;
+    float roughness = 0.85;
+
+    if (mat > 0.80) {
+        // Weathered peeling teal paint + rust patches + lower-body desert dust splatter!
+        vec3 rustCol = toLinear(vec3(0.36, 0.14, 0.05));
+        float rustAmount = smoothstep(0.45, 0.85, rustMask + (1.0 - smoothstep(0.55, 1.1, vLocalPos.y)) * 0.18);
+        baseCol = mix(baseCol, rustCol, rustAmount * 0.78);
+
+        float lowerDirt = (1.0 - smoothstep(0.28, 0.92, vLocalPos.y)) * (0.45 + 0.55 * dustMask);
+        baseCol = mix(baseCol, toLinear(vec3(0.62, 0.38, 0.21)), lowerDirt * 0.58);
+
+        metallic = mix(0.62, 0.12, max(rustAmount, lowerDirt * 0.7));
+        roughness = mix(0.26, 0.86, max(rustAmount * 0.85, lowerDirt));
+        roughness = clamp(roughness + (scratch - 0.5) * 0.16, 0.18, 0.92);
+    } else if (mat > 0.60) {
+        // Scratched weathered chrome / steel bumper / roll cage / wheel rims
+        baseCol = mix(baseCol, toLinear(vec3(0.44, 0.24, 0.12)), rustMask * 0.35);
+        metallic = 0.88 - rustMask * 0.35;
+        roughness = 0.20 + rustMask * 0.38 + (scratch - 0.5) * 0.12;
+    } else if (mat > 0.35) {
+        // Matte dark interior/louvers/exhaust
+        metallic = 0.45;
+        roughness = 0.62;
+    } else {
+        // Dusty rubber tire treads
+        float treadDust = (0.35 + 0.65 * dustMask) * 0.55;
+        baseCol = mix(baseCol, toLinear(vec3(0.48, 0.30, 0.18)), treadDust);
+        metallic = 0.0;
+        roughness = 0.90;
+    }
+
+    // Wetness sheen when driving through the oasis water!
+    roughness = mix(roughness, roughness * 0.38, uWetness);
+
+    float shadow = mix(0.38, 1.0, sampleShadowPCF(uShadowMap, vLightSpacePos, N, L));
+    vec3 sunRadiance = vec3(3.15, 2.22, 1.28);
+    vec3 direct = cookTorrance(N, V, L, baseCol, metallic, roughness, sunRadiance) * shadow;
+
+    // Sky/Horizon Image-Based Specular Reflection!
+    vec3 R = reflect(-V, N);
+    vec3 F0 = mix(vec3(0.04), baseCol, metallic);
+    vec3 F = fresnelSchlick(max(dot(N, V), 0.0), F0);
+    vec3 envRefl = envSkyColor(R, L, uFogBoost) * F * (1.0 - roughness * 0.72);
+
+    // Hemisphere ambient occlusion (darker under the car & chassis)
+    float bodyAO = smoothstep(0.08, 0.95, vLocalPos.y);
+    float hemi = 0.5 + 0.5 * N.y;
+    vec3 amb = mix(vec3(0.24, 0.11, 0.06), vec3(0.48, 0.42, 0.38), hemi) * (0.45 + 0.55 * bodyAO);
+    vec3 col = baseCol * amb * (1.0 - metallic * 0.55) + direct + envRefl * (0.55 + 0.45 * bodyAO);
+
+    // Subtle rim light from sunset dust haze
+    float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0) * max(dot(-V, L) * 0.5 + 0.5, 0.0);
+    col += vec3(1.15, 0.72, 0.32) * rim * 0.25;
+
+    float dist = length(vWorldPos - uCamPos);
+    float fogFactor = clamp(1.0 - exp(-dist * uFogDensity * (1.0 + 0.78 * uFogBoost)), 0.0, 0.94);
+    vec3 viewDir = normalize(vWorldPos - uCamPos);
+    float sunScatter = pow(max(dot(viewDir, L), 0.0), 6.0);
+    vec3 fogColor = mix(vec3(0.76, 0.44, 0.20), vec3(1.38, 0.92, 0.44), sunScatter * 0.75);
+    col = mix(col, fogColor, fogFactor);
+
+    fragColor = vec4(col, 1.0);
+}
+"""
+
+    /**
+     * 5. Tattered Red Cloth Flag with realistic multi-harmonic wind waves & glowing SSS backlighting!
+     */
+    const val FLAG_VERT = """#version 300 es
+precision highp float;
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec2 aUv;
+
+uniform mat4 uModel;
+uniform mat4 uViewProj;
+uniform float uTime;
+uniform float uSpeedFactor;
+
+out vec3 vWorldPos;
+out vec3 vNormal;
+out vec2 vUv;
+
+void main() {
+    vec3 p = aPos;
+    float dist = aUv.x; // 0 attached to pole, 1 trailing edge
+    float freq = mix(6.5, 18.5, uSpeedFactor);
+    float amp = (0.09 + 0.26 * uSpeedFactor) * pow(dist, 0.85);
+
+    float w1 = sin(dist * 7.8 - uTime * freq + aUv.y * 2.1) * amp;
+    float w2 = cos(dist * 13.5 - uTime * (freq * 1.42) - aUv.y * 3.4) * (amp * 0.36);
+    float flutter = sin(dist * 24.0 - uTime * (freq * 2.1) + aUv.y * 6.0) * (amp * 0.14 * dist);
+    p.x += w1 + w2 + flutter;
+    p.y += sin(dist * 5.2 - uTime * freq * 0.82) * 0.06 * dist - dist * dist * 0.05;
+
+    float dW = cos(dist * 7.8 - uTime * freq + aUv.y * 2.1) * amp * 7.8;
+    vec3 localN = normalize(vec3(1.0, 0.0, -dW));
+
+    vec4 wp = uModel * vec4(p, 1.0);
+    vWorldPos = wp.xyz;
+    vNormal = normalize(mat3(uModel) * localN);
+    vUv = aUv;
+    gl_Position = uViewProj * wp;
+}
+"""
+
+    const val FLAG_FRAG = """#version 300 es
+precision highp float;
+in vec3 vWorldPos;
+in vec3 vNormal;
+in vec2 vUv;
+
+uniform vec3 uCamPos;
+uniform vec3 uSunDir;
+uniform float uFogDensity;
+uniform float uFogBoost;
+uniform vec3 uFlagColor;
+
+out vec4 fragColor;
+
+$PBR_COMMON
+
+void main() {
+    // Organic shredded trailing edge
+    float jag = 0.09 * sin(vUv.y * 29.0) + 0.07 * cos(vUv.y * 16.5 + 1.2) + 0.04 * sin(vUv.y * 47.0);
+    float rip1 = smoothstep(0.08, 0.0, abs(vUv.y - 0.18)) * 0.22;
+    float rip2 = smoothstep(0.07, 0.0, abs(vUv.y - 0.72)) * 0.16;
+    float tearCut = 0.90 - jag - rip1 - rip2;
+    if (vUv.x > tearCut) discard;
+
+    // Bullet / wind-tear holes matching reference
+    float h1 = length((vUv - vec2(0.36, 0.62)) * vec2(1.0, 0.72));
+    float h2 = length((vUv - vec2(0.54, 0.34)) * vec2(1.0, 0.85));
+    if (h1 < 0.068 || h2 < 0.036) discard;
+
+    vec3 N = normalize(vNormal);
+    if (!gl_FrontFacing) N = -N;
+
+    vec3 L = normalize(uSunDir);
+    vec3 V = normalize(uCamPos - vWorldPos);
+    vec3 baseCol = toLinear(uFlagColor);
+
+    float ndl = max(dot(N, L), 0.0);
+
+    // Rich translucent cloth Subsurface Scattering (SSS) glowing bright fiery crimson-orange!
+    vec3 backDir = normalize(L + N * 0.42);
+    float sss = pow(clamp(dot(V, -backDir), 0.0, 1.0), 2.5);
+    float thin = mix(0.60, 1.45, vUv.x);
+    float edgeGlow = smoothstep(0.08, 0.0, abs(vUv.x - tearCut));
+    vec3 sssCol = vec3(2.2, 0.34, 0.06) * (sss * thin + edgeGlow * 0.45);
+
+    vec3 col = baseCol * (vec3(0.28, 0.18, 0.12) + vec3(2.4, 1.75, 1.05) * ndl) + sssCol;
+
+    // Woven fabric micro-texture + dirt along bottom edge
+    float weave = 0.88 + 0.12 * sin(vUv.x * 110.0) * sin(vUv.y * 80.0);
+    float dirt = smoothstep(0.35, 0.0, vUv.y) * 0.35;
+    col = mix(col * weave, toLinear(vec3(0.32, 0.16, 0.09)), dirt);
+
+    float dist = length(vWorldPos - uCamPos);
+    float fogFactor = clamp(1.0 - exp(-dist * uFogDensity * (1.0 + 0.72 * uFogBoost)), 0.0, 0.90);
+    col = mix(col, vec3(0.82, 0.48, 0.22), fogFactor);
+
+    fragColor = vec4(col, 1.0);
+}
+"""
+
+    /**
+     * 6. Sun-lit Volumetric Dust, Water Splash & Nitro Exhaust Particles
+     */
+    const val PARTICLE_VERT = """#version 300 es
+precision highp float;
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in float aSize;
+layout(location = 2) in vec4 aColor;
+
+uniform mat4 uViewProj;
+uniform float uScreenScale;
+
+out vec4 vColor;
+out vec3 vWorldPos;
+
+void main() {
+    vWorldPos = aPos;
+    gl_Position = uViewProj * vec4(aPos, 1.0);
+    gl_PointSize = clamp(aSize * uScreenScale / max(gl_Position.w, 0.4), 2.0, 160.0);
+    vColor = aColor;
+}
+"""
+
+    const val PARTICLE_FRAG = """#version 300 es
+precision highp float;
+in vec4 vColor;
+in vec3 vWorldPos;
+uniform vec3 uCamPos;
+uniform vec3 uSunDir;
+out vec4 fragColor;
+
+void main() {
+    vec2 c = gl_PointCoord - vec2(0.5);
+    float d = length(c) * 2.0;
+    if (d > 1.0) discard;
+    float soft = pow(1.0 - d, 2.2);
+
+    // Subtle directional forward sun scattering inside dust plumes
+    vec3 V = normalize(vWorldPos - uCamPos);
+    float forwardScatter = pow(max(dot(V, normalize(uSunDir)), 0.0), 4.0);
+    vec3 col = vColor.rgb + vec3(0.45, 0.28, 0.10) * forwardScatter * 0.55;
+    fragColor = vec4(col, vColor.a * soft);
+}
+"""
+
+    /**
+     * 7. Full-Screen Cinematic Post-Process Pass:
+     *    - Soft thresholded bloom around sun, god rays, water sparkles & nitro/taillights
+     *    - ACES Filmic Tone Mapping + linear-to-sRGB gamma correction
+     *    - Subtle lens warm-dust vignette & nitro speed blur hint
+     */
+    const val POST_VERT = """#version 300 es
+precision highp float;
+layout(location = 0) in vec2 aPos;
+out vec2 vUv;
+void main() {
+    vUv = aPos * 0.5 + 0.5;
+    gl_Position = vec4(aPos, 0.0, 1.0);
+}
+"""
+
+    const val POST_FRAG = """#version 300 es
+precision highp float;
+in vec2 vUv;
+uniform sampler2D uSceneTex;
+uniform vec2 uTexelSize;
+uniform float uBoostAmt;
+uniform float uSpeedNorm;
+out vec4 fragColor;
+
+$PBR_COMMON
+
+vec3 sampleBloom(vec2 uv) {
+    vec3 sum = vec3(0.0);
+    vec2 offsets[8] = vec2[](
+        vec2( 2.0,  0.0), vec2(-2.0,  0.0), vec2( 0.0,  2.0), vec2( 0.0, -2.0),
+        vec2( 4.0,  3.0), vec2(-4.0,  3.0), vec2( 4.0, -3.0), vec2(-4.0, -3.0)
+    );
+    for (int i = 0; i < 8; i++) {
+        vec3 s = texture(uSceneTex, uv + offsets[i] * uTexelSize * 1.8).rgb;
+        float lum = dot(s, vec3(0.2126, 0.7152, 0.0722));
+        float weight = smoothstep(0.85, 2.2, lum);
+        sum += s * weight;
+    }
+    return sum / 8.0;
+}
+
+void main() {
+    // Subtle radial speed chromatic shift only when boosting hard
+    vec2 centered = vUv - vec2(0.5);
+    float rDist = length(centered);
+    float ca = uBoostAmt * rDist * 0.0045;
+    vec3 col;
+    if (ca > 0.0002) {
+        col.r = texture(uSceneTex, vUv + centered * ca).r;
+        col.g = texture(uSceneTex, vUv).g;
+        col.b = texture(uSceneTex, vUv - centered * ca).b;
+    } else {
+        col = texture(uSceneTex, vUv).rgb;
+    }
+
+    vec3 bloom = sampleBloom(vUv);
+    col += bloom * (0.42 + 0.16 * uBoostAmt);
+
+    // Slight cinematic exposure + ACES Filmic curve
+    col *= 1.08;
+    col = acesToneMap(col);
+
+    // Very subtle warm cinema vignette
+    float vig = 1.0 - smoothstep(0.52, 1.18, rDist * (1.0 + uSpeedNorm * 0.12));
+    col *= mix(0.76, 1.0, vig);
+
+    // Slight desert color grading warmth in highlights + contrast polish
+    col = pow(max(col, vec3(0.0)), vec3(1.0 / 2.2));
+    fragColor = vec4(col, 1.0);
+}
+"""
+
+    /**
+     * 8. Textured PBR License Plate Shader (2234-A-9) with realistic sun lighting, shadow & fog.
+     */
+    const val PLATE_VERT = """#version 300 es
+precision highp float;
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aNormal;
+layout(location = 2) in vec2 aUv;
+
+uniform mat4 uModel;
+uniform mat4 uViewProj;
+uniform mat4 uLightSpaceMatrix;
+
+out vec3 vWorldPos;
+out vec3 vWorldNormal;
+out vec2 vUv;
+out vec4 vLightSpacePos;
+
+void main() {
+    vec4 wp = uModel * vec4(aPos, 1.0);
+    vWorldPos = wp.xyz;
+    vWorldNormal = normalize(mat3(uModel) * aNormal);
+    vUv = aUv;
+    vLightSpacePos = uLightSpaceMatrix * wp;
+    gl_Position = uViewProj * wp;
+}
+"""
+
+    const val PLATE_FRAG = """#version 300 es
+precision highp float;
+in vec3 vWorldPos;
+in vec3 vWorldNormal;
+in vec2 vUv;
+in vec4 vLightSpacePos;
+
+uniform sampler2D uPlateTex;
+uniform sampler2D uShadowMap;
+uniform vec3 uCamPos;
+uniform vec3 uSunDir;
+uniform float uFogDensity;
+uniform float uFogBoost;
+
+out vec4 fragColor;
+
+$PBR_COMMON
+
+void main() {
+    vec3 N = normalize(vWorldNormal);
+    vec3 V = normalize(uCamPos - vWorldPos);
+    vec3 L = normalize(uSunDir);
+
+    vec3 albedo = toLinear(texture(uPlateTex, vUv).rgb);
+    float shadow = mix(0.62, 1.0, sampleShadowPCF(uShadowMap, vLightSpacePos, N, L));
+
+    // Slight fill light so 2234-A-9 stays crisp and legible even in shadow
+    vec3 direct = cookTorrance(N, V, L, albedo, 0.10, 0.44, vec3(2.4, 1.85, 1.2)) * shadow;
+    vec3 amb = albedo * vec3(0.58, 0.50, 0.44);
+    vec3 col = amb + direct;
+
+    float dist = length(vWorldPos - uCamPos);
+    float fogFactor = clamp(1.0 - exp(-dist * uFogDensity * (1.0 + 0.65 * uFogBoost)), 0.0, 0.90);
+    col = mix(col, vec3(0.78, 0.46, 0.22), fogFactor);
+
+    fragColor = vec4(col, 1.0);
+}
+"""
+}

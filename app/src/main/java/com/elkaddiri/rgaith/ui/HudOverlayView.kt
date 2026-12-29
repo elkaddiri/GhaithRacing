@@ -1,0 +1,471 @@
+package com.elkaddiri.rgaith.ui
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.Typeface
+import android.view.MotionEvent
+import android.view.View
+import com.elkaddiri.rgaith.game.HudSnapshot
+import com.elkaddiri.rgaith.game.RaceState
+import com.elkaddiri.rgaith.math.MathUtil
+import com.elkaddiri.rgaith.sensors.SensorHudInfo
+import java.util.Locale
+
+/**
+ * Clean desert racing HUD matching the iconic reference screenshots:
+ *  - Bottom-left bold ordinal rank ("3rd", "4th", "6th")
+ *  - Bottom-right crisp speedometer ("108 mph")
+ *  - Top lap counter, nitro bar, live tilt sensor arc, compass readout, SENS toggle & CAL buttons
+ *  - Responsive multi-touch steering + nitro/brake buttons (always available as override)
+ *  - Title screen with live hardware sensor summary, countdown, pause & finish overlays
+ */
+class HudOverlayView(context: Context) : View(context) {
+
+    var onStartRace: (() -> Unit)? = null
+    var onTogglePause: (() -> Unit)? = null
+    var onToggleMute: (() -> Boolean)? = null
+    var onToggleSensors: (() -> Boolean)? = null
+    var onCalibrateSensors: (() -> Unit)? = null
+    var onSteerChanged: ((Float) -> Unit)? = null
+    var onBoostChanged: ((Boolean) -> Unit)? = null
+    var onBrakeChanged: ((Boolean) -> Unit)? = null
+
+    private var snap = HudSnapshot(
+        state = RaceState.TITLE, rank = 4, totalCars = 6, speedMph = 0,
+        lap = 1, totalLaps = 3, nitro = 1f, isBoosting = false,
+        countdownValue = 0, raceTimeSec = 0f, bestTimeSec = 0f,
+        inWater = false, fogBoost = 0f
+    )
+    private var sensorInfo = SensorHudInfo()
+    private var isMuted = false
+
+    private val rankPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        setShadowLayer(12f, 0f, 3f, Color.argb(170, 0, 0, 0))
+    }
+    private val speedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textAlign = Paint.Align.RIGHT
+        setShadowLayer(10f, 0f, 2f, Color.argb(170, 0, 0, 0))
+    }
+    private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(235, 255, 240, 215)
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        setShadowLayer(6f, 0f, 2f, Color.argb(150, 0, 0, 0))
+    }
+    private val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textAlign = Paint.Align.CENTER
+        setShadowLayer(18f, 0f, 6f, Color.argb(180, 60, 20, 5))
+    }
+    private val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(235, 255, 224, 178)
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+        textAlign = Paint.Align.CENTER
+        setShadowLayer(8f, 0f, 2f, Color.argb(170, 0, 0, 0))
+    }
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 3f
+    }
+
+    private val primaryBtnRect = RectF()
+    private val pauseBtnRect = RectF()
+    private val muteBtnRect = RectF()
+    private val sensBtnRect = RectF()
+    private val calBtnRect = RectF()
+    private val titleSensBtnRect = RectF()
+    private val leftSteerRect = RectF()
+    private val rightSteerRect = RectF()
+    private val boostBtnRect = RectF()
+    private val brakeBtnRect = RectF()
+    private val tmpRect = RectF()
+
+    private var activeSteer = 0f
+    private var activeBoost = false
+    private var activeBrake = false
+
+    fun updateSnapshot(newSnap: HudSnapshot, newSensors: SensorHudInfo = sensorInfo) {
+        snap = newSnap
+        sensorInfo = newSensors
+        postInvalidateOnAnimation()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 0f || h <= 0f) return
+
+        val dp = resources.displayMetrics.density
+
+        // Compute interactive zones
+        pauseBtnRect.set(w - 58 * dp, 24 * dp, w - 16 * dp, 66 * dp)
+        muteBtnRect.set(w - 108 * dp, 24 * dp, w - 66 * dp, 66 * dp)
+        sensBtnRect.set(w - 170 * dp, 24 * dp, w - 116 * dp, 66 * dp)
+        calBtnRect.set(16 * dp, 72 * dp, 84 * dp, 102 * dp)
+
+        leftSteerRect.set(14 * dp, h - 220 * dp, 128 * dp, h - 104 * dp)
+        rightSteerRect.set(138 * dp, h - 220 * dp, 252 * dp, h - 104 * dp)
+        boostBtnRect.set(w - 120 * dp, h - 222 * dp, w - 16 * dp, h - 116 * dp)
+        brakeBtnRect.set(w - 204 * dp, h - 196 * dp, w - 130 * dp, h - 122 * dp)
+
+        when (snap.state) {
+            RaceState.TITLE -> drawTitleOverlay(canvas, w, h, dp)
+            RaceState.COUNTDOWN -> {
+                drawRaceHud(canvas, w, h, dp)
+                drawCountdown(canvas, w, h, dp)
+            }
+            RaceState.RACING -> drawRaceHud(canvas, w, h, dp)
+            RaceState.PAUSED -> {
+                drawRaceHud(canvas, w, h, dp)
+                drawModal(canvas, w, h, dp, "PAUSED", "RESUME", "Best: ${formatTime(snap.bestTimeSec)}")
+            }
+            RaceState.FINISHED -> {
+                drawRaceHud(canvas, w, h, dp)
+                drawModal(
+                    canvas, w, h, dp,
+                    "${MathUtil.ordinal(snap.rank)} PLACE",
+                    "RACE AGAIN",
+                    "Time: ${formatTime(snap.raceTimeSec)}"
+                )
+            }
+        }
+    }
+
+    private fun drawTitleOverlay(canvas: Canvas, w: Float, h: Float, dp: Float) {
+        // Subtle vignette so text pops against sunset desert sky
+        fillPaint.shader = LinearGradient(
+            0f, 0f, 0f, h * 0.45f,
+            Color.argb(110, 45, 18, 6), Color.TRANSPARENT, Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, w, h * 0.45f, fillPaint)
+        fillPaint.shader = null
+
+        titlePaint.textSize = 54f * dp
+        canvas.drawText("GHAITH", w * 0.5f, h * 0.18f, titlePaint)
+
+        subPaint.textSize = 26f * dp
+        canvas.drawText("غيث", w * 0.5f, h * 0.228f, subPaint)
+
+        subPaint.textSize = 14f * dp
+        canvas.drawText("DESERT CANYON RACING 3D", w * 0.5f, h * 0.265f, subPaint)
+
+        // Sensor status & toggle pill on title screen
+        val sw = 248f * dp
+        val sh = 38f * dp
+        titleSensBtnRect.set((w - sw) * 0.5f, h * 0.865f, (w + sw) * 0.5f, h * 0.865f + sh)
+        fillPaint.color = if (sensorInfo.enabled) Color.argb(150, 28, 118, 92) else Color.argb(130, 50, 34, 24)
+        canvas.drawRoundRect(titleSensBtnRect, 19f * dp, 19f * dp, fillPaint)
+        strokePaint.color = Color.argb(165, 255, 232, 190)
+        canvas.drawRoundRect(titleSensBtnRect, 19f * dp, 19f * dp, strokePaint)
+        subPaint.textSize = 12f * dp
+        val sLabel = if (sensorInfo.enabled) {
+            "SENSORS ON (${sensorInfo.detectedCount}) · الحساسات مفعلة"
+        } else {
+            "SENSORS OFF · اللمس فقط"
+        }
+        val sy = titleSensBtnRect.centerY() - (subPaint.descent() + subPaint.ascent()) * 0.5f
+        canvas.drawText(sLabel, titleSensBtnRect.centerX(), sy, subPaint)
+
+        // Show compact detected hardware sensor chips on title screen
+        val chips = buildList {
+            if (sensorInfo.hasRotation) add("ROT")
+            if (sensorInfo.hasGyro) add("GYRO")
+            if (sensorInfo.hasAccel) add("ACCEL")
+            if (sensorInfo.hasMagnet) add("MAG")
+            if (sensorInfo.hasLight) add("LIGHT")
+            if (sensorInfo.hasProximity) add("PROX")
+        }
+        if (chips.isNotEmpty()) {
+            subPaint.textSize = 10f * dp
+            subPaint.color = Color.argb(200, 255, 230, 190)
+            canvas.drawText(chips.joinToString(" · "), w * 0.5f, titleSensBtnRect.bottom + 18f * dp, subPaint)
+        }
+
+        // Package badge
+        subPaint.textSize = 11f * dp
+        subPaint.color = Color.argb(190, 255, 224, 178)
+        canvas.drawText("com.elkaddiri.rgaith", w * 0.5f, h * 0.96f, subPaint)
+        subPaint.color = Color.argb(235, 255, 224, 178)
+
+        // Large play button
+        val bw = 216f * dp
+        val bh = 62f * dp
+        primaryBtnRect.set((w - bw) * 0.5f, h * 0.755f, (w + bw) * 0.5f, h * 0.755f + bh)
+        fillPaint.shader = LinearGradient(
+            primaryBtnRect.left, primaryBtnRect.top, primaryBtnRect.right, primaryBtnRect.bottom,
+            Color.rgb(232, 95, 36), Color.rgb(186, 44, 24), Shader.TileMode.CLAMP
+        )
+        canvas.drawRoundRect(primaryBtnRect, 31f * dp, 31f * dp, fillPaint)
+        fillPaint.shader = null
+        strokePaint.color = Color.argb(180, 255, 226, 170)
+        canvas.drawRoundRect(primaryBtnRect, 31f * dp, 31f * dp, strokePaint)
+
+        titlePaint.textSize = 24f * dp
+        val ty = primaryBtnRect.centerY() - (titlePaint.descent() + titlePaint.ascent()) * 0.5f
+        canvas.drawText("RACE", primaryBtnRect.centerX(), ty, titlePaint)
+    }
+
+    private fun drawRaceHud(canvas: Canvas, w: Float, h: Float, dp: Float) {
+        // Bottom-left rank (exact bold aesthetic from reference screenshots)
+        rankPaint.textSize = 44f * dp
+        canvas.drawText(MathUtil.ordinal(snap.rank), 22f * dp, h - 32f * dp, rankPaint)
+
+        // Bottom-right speed readout
+        speedPaint.textSize = 22f * dp
+        canvas.drawText("${snap.speedMph} mph", w - 22f * dp, h - 34f * dp, speedPaint)
+
+        // Top-left lap & time pill
+        labelPaint.textSize = 15f * dp
+        labelPaint.textAlign = Paint.Align.LEFT
+        tmpRect.set(16f * dp, 24f * dp, 168f * dp, 66f * dp)
+        fillPaint.color = Color.argb(105, 25, 12, 6)
+        canvas.drawRoundRect(tmpRect, 14f * dp, 14f * dp, fillPaint)
+        canvas.drawText("LAP ${snap.lap}/${snap.totalLaps}", 28f * dp, 50f * dp, labelPaint)
+        labelPaint.textSize = 12f * dp
+        canvas.drawText(formatTime(snap.raceTimeSec), 104f * dp, 50f * dp, labelPaint)
+
+        // Top nitro bar centered
+        val barW = 110f * dp
+        val barH = 10f * dp
+        val barX = (w - barW) * 0.5f
+        val barY = 78f * dp
+        tmpRect.set(barX, barY, barX + barW, barY + barH)
+        fillPaint.color = Color.argb(120, 20, 10, 6)
+        canvas.drawRoundRect(tmpRect, 5f * dp, 5f * dp, fillPaint)
+        tmpRect.set(barX, barY, barX + barW * snap.nitro.coerceIn(0f, 1f), barY + barH)
+        fillPaint.color = if (snap.isBoosting) Color.rgb(255, 165, 42) else Color.rgb(42, 168, 158)
+        canvas.drawRoundRect(tmpRect, 5f * dp, 5f * dp, fillPaint)
+
+        // Top-right SENS toggle, mute & pause buttons
+        fillPaint.color = if (sensorInfo.enabled) Color.argb(160, 28, 128, 96) else Color.argb(105, 25, 12, 6)
+        canvas.drawRoundRect(sensBtnRect, 12f * dp, 12f * dp, fillPaint)
+        titlePaint.textSize = 11.5f * dp
+        val sty = sensBtnRect.centerY() - (titlePaint.descent() + titlePaint.ascent()) * 0.5f
+        canvas.drawText("SENS", sensBtnRect.centerX(), sty, titlePaint)
+
+        drawIconPill(canvas, muteBtnRect, if (isMuted) "🔇" else "🔊", dp)
+        drawIconPill(canvas, pauseBtnRect, "❚❚", dp)
+
+        // When hardware sensors are ON: show CAL zero button, compass azimuth, and live tilt bar!
+        if (sensorInfo.enabled) {
+            fillPaint.color = Color.argb(115, 25, 12, 6)
+            canvas.drawRoundRect(calBtnRect, 10f * dp, 10f * dp, fillPaint)
+            titlePaint.textSize = 11f * dp
+            val cy = calBtnRect.centerY() - (titlePaint.descent() + titlePaint.ascent()) * 0.5f
+            canvas.drawText("CAL ⌖", calBtnRect.centerX(), cy, titlePaint)
+
+            // Compact live tilt steering indicator bar right below Nitro bar
+            val tiltW = 110f * dp
+            val tiltH = 6f * dp
+            val tiltX = (w - tiltW) * 0.5f
+            val tiltY = 96f * dp
+            tmpRect.set(tiltX, tiltY, tiltX + tiltW, tiltY + tiltH)
+            fillPaint.color = Color.argb(95, 20, 10, 6)
+            canvas.drawRoundRect(tmpRect, 3f * dp, 3f * dp, fillPaint)
+            val dotX = tiltX + tiltW * (0.5f + sensorInfo.steerValue.coerceIn(-1f, 1f) * 0.45f)
+            fillPaint.color = Color.rgb(255, 214, 120)
+            canvas.drawCircle(dotX, tiltY + tiltH * 0.5f, 5f * dp, fillPaint)
+
+            // Live compass + active boost trigger badge
+            subPaint.textSize = 10.5f * dp
+            val extra = buildString {
+                if (sensorInfo.hasMagnet || sensorInfo.hasRotation) {
+                    append("${compassCardinal(sensorInfo.compassDeg)} ${sensorInfo.compassDeg}°")
+                }
+                if (sensorInfo.shakeBoostActive) append("  ⚡SHAKE")
+                if (sensorInfo.proxBoostActive) append("  ✋PROX")
+            }.trim()
+            if (extra.isNotEmpty()) {
+                canvas.drawText(extra, w * 0.5f, 118f * dp, subPaint)
+            }
+        }
+
+        // Translucent touch controls for mobile racing (always available as manual override!)
+        if (snap.state == RaceState.RACING) {
+            val touchAlphaScale = if (sensorInfo.enabled) 0.55f else 1.0f
+            drawTouchButton(canvas, leftSteerRect, "◀", activeSteer < -0.1f, Color.argb((72 * touchAlphaScale).toInt(), 255, 240, 215), dp)
+            drawTouchButton(canvas, rightSteerRect, "▶", activeSteer > 0.1f, Color.argb((72 * touchAlphaScale).toInt(), 255, 240, 215), dp)
+            drawTouchButton(
+                canvas, boostBtnRect, "NITRO", activeBoost,
+                if (snap.isBoosting) Color.argb(175, 255, 118, 28) else Color.argb(95, 230, 88, 30), dp,
+                textSizeSp = 15f
+            )
+            drawTouchButton(canvas, brakeBtnRect, "BRK", activeBrake, Color.argb(75, 180, 45, 35), dp, textSizeSp = 13f)
+        }
+    }
+
+    private fun drawIconPill(canvas: Canvas, rect: RectF, symbol: String, dp: Float) {
+        fillPaint.color = Color.argb(105, 25, 12, 6)
+        canvas.drawRoundRect(rect, 12f * dp, 12f * dp, fillPaint)
+        titlePaint.textSize = 16f * dp
+        val ty = rect.centerY() - (titlePaint.descent() + titlePaint.ascent()) * 0.5f
+        canvas.drawText(symbol, rect.centerX(), ty, titlePaint)
+    }
+
+    private fun drawTouchButton(
+        canvas: Canvas, rect: RectF, label: String, pressed: Boolean,
+        baseColor: Int, dp: Float, textSizeSp: Float = 24f
+    ) {
+        fillPaint.color = if (pressed) Color.argb(180, 255, 185, 95) else baseColor
+        canvas.drawRoundRect(rect, 22f * dp, 22f * dp, fillPaint)
+        strokePaint.color = Color.argb(if (pressed) 220 else 110, 255, 235, 200)
+        canvas.drawRoundRect(rect, 22f * dp, 22f * dp, strokePaint)
+        titlePaint.textSize = textSizeSp * dp
+        val ty = rect.centerY() - (titlePaint.descent() + titlePaint.ascent()) * 0.5f
+        canvas.drawText(label, rect.centerX(), ty, titlePaint)
+    }
+
+    private fun drawCountdown(canvas: Canvas, w: Float, h: Float, dp: Float) {
+        titlePaint.textSize = 96f * dp
+        val txt = if (snap.countdownValue > 0) snap.countdownValue.toString() else "GO!"
+        canvas.drawText(txt, w * 0.5f, h * 0.44f, titlePaint)
+    }
+
+    private fun drawModal(
+        canvas: Canvas, w: Float, h: Float, dp: Float,
+        heading: String, buttonText: String, subText: String
+    ) {
+        fillPaint.color = Color.argb(145, 22, 10, 5)
+        canvas.drawRect(0f, 0f, w, h, fillPaint)
+
+        titlePaint.textSize = 42f * dp
+        canvas.drawText(heading, w * 0.5f, h * 0.41f, titlePaint)
+
+        subPaint.textSize = 18f * dp
+        canvas.drawText(subText, w * 0.5f, h * 0.46f, subPaint)
+
+        val bw = 220f * dp
+        val bh = 60f * dp
+        primaryBtnRect.set((w - bw) * 0.5f, h * 0.53f, (w + bw) * 0.5f, h * 0.53f + bh)
+        fillPaint.color = Color.rgb(220, 82, 30)
+        canvas.drawRoundRect(primaryBtnRect, 30f * dp, 30f * dp, fillPaint)
+        strokePaint.color = Color.argb(190, 255, 225, 175)
+        canvas.drawRoundRect(primaryBtnRect, 30f * dp, 30f * dp, strokePaint)
+
+        titlePaint.textSize = 22f * dp
+        val ty = primaryBtnRect.centerY() - (titlePaint.descent() + titlePaint.ascent()) * 0.5f
+        canvas.drawText(buttonText, primaryBtnRect.centerX(), ty, titlePaint)
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        val action = event.actionMasked
+        if (action == MotionEvent.ACTION_DOWN) {
+            val x = event.x
+            val y = event.y
+            when (snap.state) {
+                RaceState.TITLE -> {
+                    if (titleSensBtnRect.contains(x, y)) {
+                        val en = onToggleSensors?.invoke() ?: !sensorInfo.enabled
+                        sensorInfo = sensorInfo.copy(enabled = en)
+                        invalidate()
+                        return true
+                    }
+                    if (primaryBtnRect.contains(x, y)) {
+                        onStartRace?.invoke()
+                        return true
+                    }
+                }
+                RaceState.FINISHED -> {
+                    if (primaryBtnRect.contains(x, y)) {
+                        onStartRace?.invoke()
+                        return true
+                    }
+                }
+                RaceState.PAUSED -> {
+                    if (primaryBtnRect.contains(x, y)) {
+                        onTogglePause?.invoke()
+                        return true
+                    }
+                }
+                RaceState.RACING, RaceState.COUNTDOWN -> {
+                    if (pauseBtnRect.contains(x, y)) {
+                        onTogglePause?.invoke()
+                        return true
+                    }
+                    if (muteBtnRect.contains(x, y)) {
+                        isMuted = onToggleMute?.invoke() ?: isMuted
+                        invalidate()
+                        return true
+                    }
+                    if (sensBtnRect.contains(x, y)) {
+                        val en = onToggleSensors?.invoke() ?: !sensorInfo.enabled
+                        sensorInfo = sensorInfo.copy(enabled = en)
+                        invalidate()
+                        return true
+                    }
+                    if (sensorInfo.enabled && calBtnRect.contains(x, y)) {
+                        onCalibrateSensors?.invoke()
+                        return true
+                    }
+                }
+            }
+        }
+
+        if (snap.state == RaceState.RACING) {
+            var newSteer = 0f
+            var newBoost = false
+            var newBrake = false
+            val count = event.pointerCount
+            for (i in 0 until count) {
+                val isReleased = (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL ||
+                    (action == MotionEvent.ACTION_POINTER_UP && i == event.actionIndex))
+                if (isReleased) continue
+                val px = event.getX(i)
+                val py = event.getY(i)
+                if (boostBtnRect.contains(px, py)) {
+                    newBoost = true
+                } else if (brakeBtnRect.contains(px, py)) {
+                    newBrake = true
+                } else if (leftSteerRect.contains(px, py) || px < width * 0.30f) {
+                    newSteer = -1f
+                } else if (rightSteerRect.contains(px, py) || (px >= width * 0.30f && px < width * 0.62f)) {
+                    newSteer = 1f
+                }
+            }
+            if (newSteer != activeSteer) {
+                activeSteer = newSteer
+                onSteerChanged?.invoke(newSteer)
+            }
+            if (newBoost != activeBoost) {
+                activeBoost = newBoost
+                onBoostChanged?.invoke(newBoost)
+            }
+            if (newBrake != activeBrake) {
+                activeBrake = newBrake
+                onBrakeChanged?.invoke(newBrake)
+            }
+            invalidate()
+            return true
+        }
+        return true
+    }
+
+    private fun compassCardinal(deg: Int): String = when (((deg % 360) + 360) % 360) {
+        in 23..67 -> "NE"
+        in 68..112 -> "E"
+        in 113..157 -> "SE"
+        in 158..202 -> "S"
+        in 203..247 -> "SW"
+        in 248..292 -> "W"
+        in 293..337 -> "NW"
+        else -> "N"
+    }
+
+    private fun formatTime(sec: Float): String {
+        if (sec <= 0f) return "0:00.0"
+        val mins = (sec / 60f).toInt()
+        val rem = sec - mins * 60f
+        return String.format(Locale.US, "%d:%04.1f", mins, rem)
+    }
+}

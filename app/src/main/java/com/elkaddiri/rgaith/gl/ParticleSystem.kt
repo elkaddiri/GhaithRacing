@@ -1,0 +1,178 @@
+package com.elkaddiri.rgaith.gl
+
+import android.opengl.GLES30
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.random.Random
+
+/**
+ * Lightweight GPU point-sprite particle system for tire dust plumes,
+ * oasis water splashes, and nitro exhaust flames.
+ */
+class ParticleSystem(private val maxParticles: Int = 520) {
+    private val px = FloatArray(maxParticles)
+    private val py = FloatArray(maxParticles)
+    private val pz = FloatArray(maxParticles)
+    private val vx = FloatArray(maxParticles)
+    private val vy = FloatArray(maxParticles)
+    private val vz = FloatArray(maxParticles)
+    private val life = FloatArray(maxParticles)
+    private val maxLife = FloatArray(maxParticles)
+    private val size = FloatArray(maxParticles)
+    private val cr = FloatArray(maxParticles)
+    private val cg = FloatArray(maxParticles)
+    private val cb = FloatArray(maxParticles)
+    private val ca = FloatArray(maxParticles)
+
+    private var cursor = 0
+    private val vertexData = FloatArray(maxParticles * 8) // pos3, size1, color4
+    private val buffer = ByteBuffer.allocateDirect(vertexData.size * 4)
+        .order(ByteOrder.nativeOrder())
+        .asFloatBuffer()
+    private val rng = Random(991)
+
+    private var vao = 0
+    private var vbo = 0
+
+    fun initGL() {
+        val vaos = IntArray(1)
+        val vbos = IntArray(1)
+        GLES30.glGenVertexArrays(1, vaos, 0)
+        GLES30.glGenBuffers(1, vbos, 0)
+        vao = vaos[0]
+        vbo = vbos[0]
+        GLES30.glBindVertexArray(vao)
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vbo)
+        GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, vertexData.size * 4, null, GLES30.GL_DYNAMIC_DRAW)
+        val stride = 8 * 4
+        GLES30.glEnableVertexAttribArray(0)
+        GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, stride, 0)
+        GLES30.glEnableVertexAttribArray(1)
+        GLES30.glVertexAttribPointer(1, 1, GLES30.GL_FLOAT, false, stride, 12)
+        GLES30.glEnableVertexAttribArray(2)
+        GLES30.glVertexAttribPointer(2, 4, GLES30.GL_FLOAT, false, stride, 16)
+        GLES30.glBindVertexArray(0)
+    }
+
+    fun emitDust(x: Float, y: Float, z: Float, intensity: Float) {
+        val i = cursor
+        cursor = (cursor + 1) % maxParticles
+        px[i] = x + (rng.nextFloat() - 0.5f) * 0.45f
+        py[i] = y + 0.15f + rng.nextFloat() * 0.25f
+        pz[i] = z + (rng.nextFloat() - 0.5f) * 0.45f
+        vx[i] = (rng.nextFloat() - 0.5f) * 2.2f
+        vy[i] = 1.1f + rng.nextFloat() * 2.0f * intensity
+        vz[i] = (rng.nextFloat() - 0.5f) * 2.2f
+        val l = 0.65f + rng.nextFloat() * 0.55f
+        life[i] = l
+        maxLife[i] = l
+        size[i] = 2.6f + rng.nextFloat() * 3.4f * intensity
+        cr[i] = 0.85f
+        cg[i] = 0.60f
+        cb[i] = 0.36f
+        ca[i] = 0.36f * intensity
+    }
+
+    fun emitWaterSplash(x: Float, y: Float, z: Float, intensity: Float) {
+        val i = cursor
+        cursor = (cursor + 1) % maxParticles
+        px[i] = x + (rng.nextFloat() - 0.5f) * 0.55f
+        py[i] = y + 0.1f
+        pz[i] = z + (rng.nextFloat() - 0.5f) * 0.55f
+        vx[i] = (rng.nextFloat() - 0.5f) * 4.8f
+        vy[i] = 2.8f + rng.nextFloat() * 3.5f * intensity
+        vz[i] = (rng.nextFloat() - 0.5f) * 4.8f
+        val l = 0.35f + rng.nextFloat() * 0.32f
+        life[i] = l
+        maxLife[i] = l
+        size[i] = 1.8f + rng.nextFloat() * 2.2f
+        cr[i] = 0.94f
+        cg[i] = 0.88f
+        cb[i] = 0.78f
+        ca[i] = 0.62f * intensity
+    }
+
+    fun emitNitro(x: Float, y: Float, z: Float, dirX: Float, dirZ: Float) {
+        val i = cursor
+        cursor = (cursor + 1) % maxParticles
+        px[i] = x + (rng.nextFloat() - 0.5f) * 0.16f
+        py[i] = y
+        pz[i] = z + (rng.nextFloat() - 0.5f) * 0.16f
+        vx[i] = -dirX * 8f + (rng.nextFloat() - 0.5f) * 1.2f
+        vy[i] = 0.4f + rng.nextFloat() * 0.7f
+        vz[i] = -dirZ * 8f + (rng.nextFloat() - 0.5f) * 1.2f
+        val l = 0.16f + rng.nextFloat() * 0.12f
+        life[i] = l
+        maxLife[i] = l
+        size[i] = 1.9f + rng.nextFloat() * 1.6f
+        cr[i] = 1.0f
+        cg[i] = 0.52f + rng.nextFloat() * 0.3f
+        cb[i] = 0.12f
+        ca[i] = 0.85f
+    }
+
+    fun update(dt: Float) {
+        for (i in 0 until maxParticles) {
+            if (life[i] <= 0f) continue
+            life[i] -= dt
+            if (life[i] <= 0f) continue
+            px[i] += vx[i] * dt
+            py[i] += vy[i] * dt
+            pz[i] += vz[i] * dt
+            vy[i] -= 1.2f * dt
+            vx[i] *= (1f - 1.2f * dt)
+            vz[i] *= (1f - 1.2f * dt)
+            size[i] += 2.2f * dt
+        }
+    }
+
+    fun draw(
+        shader: ShaderProgram,
+        viewProj: FloatArray,
+        screenHeight: Float,
+        camX: Float, camY: Float, camZ: Float,
+        sunX: Float, sunY: Float, sunZ: Float
+    ) {
+        var count = 0
+        for (i in 0 until maxParticles) {
+            if (life[i] <= 0f) continue
+            val t = life[i] / maxLife[i]
+            val base = count * 8
+            vertexData[base] = px[i]
+            vertexData[base + 1] = py[i]
+            vertexData[base + 2] = pz[i]
+            vertexData[base + 3] = size[i]
+            vertexData[base + 4] = cr[i]
+            vertexData[base + 5] = cg[i]
+            vertexData[base + 6] = cb[i]
+            vertexData[base + 7] = ca[i] * t
+            count++
+        }
+        if (count == 0) return
+
+        shader.use()
+        shader.setMat4("uViewProj", viewProj)
+        shader.setFloat("uScreenScale", screenHeight * 0.45f)
+        shader.setVec3("uCamPos", camX, camY, camZ)
+        shader.setVec3("uSunDir", sunX, sunY, sunZ)
+
+        GLES30.glEnable(GLES30.GL_BLEND)
+        GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
+        GLES30.glDepthMask(false)
+
+        GLES30.glBindVertexArray(vao)
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vbo)
+        buffer.clear()
+        buffer.put(vertexData, 0, count * 8).position(0)
+        GLES30.glBufferSubData(GLES30.GL_ARRAY_BUFFER, 0, count * 8 * 4, buffer)
+        GLES30.glDrawArrays(GLES30.GL_POINTS, 0, count)
+
+        GLES30.glDepthMask(true)
+        GLES30.glDisable(GLES30.GL_BLEND)
+    }
+
+    fun release() {
+        if (vbo != 0) GLES30.glDeleteBuffers(1, intArrayOf(vbo), 0)
+        if (vao != 0) GLES30.glDeleteVertexArrays(1, intArrayOf(vao), 0)
+    }
+}

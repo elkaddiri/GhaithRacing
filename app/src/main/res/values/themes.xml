@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.RgaithRacing" parent="Theme.AppCompat.NoActionBar">
+        <item name="colorPrimary">#D86F2E</item>
+        <item name="colorPrimaryDark">#3B1E10</item>
+        <item name="colorAccent">#2A9D8F</item>
+        <item name="android:windowBackground">#2E1910</item>
+    </style>
+
+    <style name="Theme.RgaithRacing.Fullscreen" parent="Theme.RgaithRacing">
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowContentOverlay">@null</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+</resources>

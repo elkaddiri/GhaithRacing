@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">GHAITH</string>
+    <string name="subtitle">Desert Canyon Racing 3D</string>
+    <string name="btn_play">RACE</string>
+    <string name="btn_restart">RACE AGAIN</string>
+    <string name="btn_resume">RESUME</string>
+    <string name="lbl_paused">PAUSED</string>
+    <string name="lbl_finish">FINISH</string>
+    <string name="lbl_lap">LAP</string>
+    <string name="lbl_boost">NITRO</string>
+</resources>

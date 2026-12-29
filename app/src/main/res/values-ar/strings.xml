@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">غيث</string>
+    <string name="subtitle">سباق الوادي الصحراوي ثلاثي الأبعاد</string>
+    <string name="btn_play">ابدأ</string>
+    <string name="btn_restart">إعادة السباق</string>
+    <string name="btn_resume">متابعة</string>
+    <string name="lbl_paused">متوقف</string>
+    <string name="lbl_finish">النهاية</string>
+    <string name="lbl_lap">اللفة</string>
+    <string name="lbl_boost">نيترو</string>
+</resources>

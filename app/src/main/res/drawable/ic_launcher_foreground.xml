@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Pole -->
+    <path
+        android:fillColor="#3A251B"
+        android:pathData="M34,34h3v36h-3z" />
+    <!-- Tattered red flag -->
+    <path
+        android:fillColor="#D92626"
+        android:pathData="M36,34 L68,31 L62,40 L67,46 L55,48 L60,54 L36,52 Z" />
+    <!-- Hole in flag -->
+    <path
+        android:fillColor="#F4B95F"
+        android:pathData="M48,40a2.5,2.5 0,1 1,0 5a2.5,2.5 0,1 1,0 -5" />
+    <!-- Wheels -->
+    <path
+        android:fillColor="#1C1C1C"
+        android:pathData="M30,63h9v15h-9z" />
+    <path
+        android:fillColor="#1C1C1C"
+        android:pathData="M69,63h9v15h-9z" />
+    <!-- Teal car body -->
+    <path
+        android:fillColor="#268C8A"
+        android:pathData="M36,56 L72,56 L74,73 L34,73 Z" />
+    <!-- Louvered rear window -->
+    <path
+        android:fillColor="#1E2828"
+        android:pathData="M41,51 L67,51 L70,58 L38,58 Z" />
+    <!-- Bumper -->
+    <path
+        android:fillColor="#BFC4C4"
+        android:pathData="M34,70 L74,70 L74,74 L34,74 Z" />
+    <!-- Taillights -->
+    <path
+        android:fillColor="#E03124"
+        android:pathData="M39,63a3,3 0,1 1,0 6a3,3 0,1 1,0 -6" />
+    <path
+        android:fillColor="#E03124"
+        android:pathData="M69,63a3,3 0,1 1,0 6a3,3 0,1 1,0 -6" />
+    <!-- Quad exhaust -->
+    <path
+        android:fillColor="#2A2A2A"
+        android:pathData="M42,74h4v4h-4z M48,74h4v4h-4z M56,74h4v4h-4z M62,74h4v4h-4z" />
+</vector>

@@ -1,0 +1,667 @@
+package com.elkaddiri.rgaith.gl
+
+import android.opengl.GLES30
+import android.opengl.GLSurfaceView
+import android.opengl.Matrix
+import android.util.Log
+import com.elkaddiri.rgaith.audio.EngineAudio
+import com.elkaddiri.rgaith.game.CarEntity
+import com.elkaddiri.rgaith.game.GameEngine
+import com.elkaddiri.rgaith.game.HudSnapshot
+import com.elkaddiri.rgaith.game.RaceState
+import com.elkaddiri.rgaith.math.MathUtil
+import com.elkaddiri.rgaith.math.Vec3
+import com.elkaddiri.rgaith.sensors.SensorController
+import com.elkaddiri.rgaith.sensors.SensorHudInfo
+import javax.microedition.khronos.egl.EGLConfig
+import javax.microedition.khronos.opengles.GL10
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
+
+/**
+ * Photorealistic OpenGL ES 3.0 multi-pass renderer:
+ *  - Pass 1: 2048x2048 directional depth shadow map (3x3 PCF soft shadows under cars, wheels, cliffs & arches)
+ *  - Pass 2: Offscreen HDR linear PBR pass (Rayleigh/Mie sky, Cook-Torrance GGX terrain & cars,
+ *            Voronoi cracked mud normal maps, stratified canyon rock, Fresnel water caustics, SSS flags, sun-lit dust)
+ *  - Pass 3: Full-screen cinematic post-processing (thresholded bloom, ACES filmic tone mapping, sRGB gamma & vignette)
+ */
+class GameRenderer(
+    val engine: GameEngine,
+    private val audio: EngineAudio,
+    private val sensors: SensorController,
+    private val onHudUpdate: (HudSnapshot, SensorHudInfo) -> Unit
+) : GLSurfaceView.Renderer {
+
+    private lateinit var shadowShader: ShaderProgram
+    private lateinit var skyShader: ShaderProgram
+    private lateinit var terrainShader: ShaderProgram
+    private lateinit var waterShader: ShaderProgram
+    private lateinit var carShader: ShaderProgram
+    private lateinit var flagShader: ShaderProgram
+    private lateinit var particleShader: ShaderProgram
+    private lateinit var postShader: ShaderProgram
+    private lateinit var plateShader: ShaderProgram
+
+    private lateinit var skyMesh: GpuMesh
+    private lateinit var terrainMesh: GpuMesh
+    private lateinit var waterMesh: GpuMesh
+    private lateinit var playerCarMesh: GpuMesh
+    private lateinit var platesMesh: GpuMesh
+    private val rivalMeshes = ArrayList<GpuMesh>(3)
+    private lateinit var wheelMesh: GpuMesh
+    private lateinit var flagMesh: GpuMesh
+    private lateinit var quadMesh: GpuMesh
+    private val particles = ParticleSystem(680)
+
+    private lateinit var roadTex: ProceduralTextures.RoadTextures
+    private lateinit var rockTex: ProceduralTextures.RockTextures
+    private var weatherTex = 0
+    private var plateTex = 0
+
+    // Shadow Map FBO
+    private val shadowSize = 2048
+    private var shadowFbo = 0
+    private var shadowDepthTex = 0
+
+    // Scene Offscreen FBO (for Bloom + ACES Post-Processing)
+    private var sceneFbo = 0
+    private var sceneColorTex = 0
+    private var sceneDepthRbo = 0
+    private var useHalfFloatFbo = false
+    private var fboWidth = 0
+    private var fboHeight = 0
+
+    private val projMat = FloatArray(16)
+    private val viewMat = FloatArray(16)
+    private val viewProjMat = FloatArray(16)
+    private val skyViewMat = FloatArray(16)
+    private val skyViewProjMat = FloatArray(16)
+    private val lightViewMat = FloatArray(16)
+    private val lightProjMat = FloatArray(16)
+    private val lightSpaceMat = FloatArray(16)
+    private val lightMvpMat = FloatArray(16)
+    private val modelMat = FloatArray(16)
+    private val wheelMat = FloatArray(16)
+    private val flagMat = FloatArray(16)
+    private val flagLocalMat = FloatArray(16)
+    private val wheelLocalMat = FloatArray(16)
+    private val identityMat = FloatArray(16)
+
+    private var camPos = Vec3(0f, 5f, -10f)
+    private var camTarget = Vec3(0f, 2f, 10f)
+    private var camFov = 58f
+    private var camRoll = 0f
+    private var boostSmooth = 0f
+    private var screenWidth = 1080
+    private var screenHeight = 2400
+
+    private var lastFrameNs = System.nanoTime()
+    private var hudAccum = 0f
+    private var emitAccum = 0f
+
+    override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+        GLES30.glClearColor(0.86f, 0.56f, 0.28f, 1.0f)
+        GLES30.glEnable(GLES30.GL_DEPTH_TEST)
+        GLES30.glEnable(GLES30.GL_CULL_FACE)
+        GLES30.glCullFace(GLES30.GL_BACK)
+
+        Matrix.setIdentityM(identityMat, 0)
+
+        val exts = GLES30.glGetString(GLES30.GL_EXTENSIONS) ?: ""
+        useHalfFloatFbo = exts.contains("EXT_color_buffer_half_float") || exts.contains("EXT_color_buffer_float")
+
+        shadowShader = ShaderProgram(Shaders.SHADOW_VERT, Shaders.SHADOW_FRAG, "shadow")
+        skyShader = ShaderProgram(Shaders.SKY_VERT, Shaders.SKY_FRAG, "sky")
+        terrainShader = ShaderProgram(Shaders.TERRAIN_VERT, Shaders.TERRAIN_FRAG, "terrain")
+        waterShader = ShaderProgram(Shaders.WATER_VERT, Shaders.WATER_FRAG, "water")
+        carShader = ShaderProgram(Shaders.CAR_VERT, Shaders.CAR_FRAG, "car")
+        flagShader = ShaderProgram(Shaders.FLAG_VERT, Shaders.FLAG_FRAG, "flag")
+        particleShader = ShaderProgram(Shaders.PARTICLE_VERT, Shaders.PARTICLE_FRAG, "particle")
+        postShader = ShaderProgram(Shaders.POST_VERT, Shaders.POST_FRAG, "post")
+        plateShader = ShaderProgram(Shaders.PLATE_VERT, Shaders.PLATE_FRAG, "plate")
+
+        // Generate 512x512 seamless PBR procedural textures + 2234-A-9 license plate
+        roadTex = ProceduralTextures.createRoadTextures(512)
+        rockTex = ProceduralTextures.createRockTextures(512)
+        weatherTex = ProceduralTextures.createWeatheringTexture(256)
+        plateTex = ProceduralTextures.createLicensePlateTexture("2234-A-9")
+
+        skyMesh = MeshBuilder.buildSkyDome(960f)
+        terrainMesh = MeshBuilder.buildCanyonTerrain(engine.track)
+        waterMesh = MeshBuilder.buildWaterSurface(engine.track)
+        playerCarMesh = MeshBuilder.buildPlayerCarBody()
+        platesMesh = MeshBuilder.buildLicensePlatesMesh()
+        rivalMeshes.clear()
+        rivalMeshes.add(MeshBuilder.buildRivalCarBody(0))
+        rivalMeshes.add(MeshBuilder.buildRivalCarBody(1))
+        rivalMeshes.add(MeshBuilder.buildRivalCarBody(2))
+        wheelMesh = MeshBuilder.buildWheel()
+        flagMesh = MeshBuilder.buildFlagCloth()
+        quadMesh = MeshBuilder.buildFullscreenQuad()
+        particles.initGL()
+
+        initShadowFbo()
+        lastFrameNs = System.nanoTime()
+    }
+
+    private fun initShadowFbo() {
+        val fbos = IntArray(1)
+        val texs = IntArray(1)
+        GLES30.glGenFramebuffers(1, fbos, 0)
+        GLES30.glGenTextures(1, texs, 0)
+        shadowFbo = fbos[0]
+        shadowDepthTex = texs[0]
+
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, shadowDepthTex)
+        GLES30.glTexImage2D(
+            GLES30.GL_TEXTURE_2D, 0, GLES30.GL_DEPTH_COMPONENT24,
+            shadowSize, shadowSize, 0,
+            GLES30.GL_DEPTH_COMPONENT, GLES30.GL_UNSIGNED_INT, null
+        )
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_NEAREST)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_NEAREST)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, shadowFbo)
+        GLES30.glFramebufferTexture2D(
+            GLES30.GL_FRAMEBUFFER, GLES30.GL_DEPTH_ATTACHMENT,
+            GLES30.GL_TEXTURE_2D, shadowDepthTex, 0
+        )
+        GLES30.glDrawBuffers(1, intArrayOf(GLES30.GL_NONE), 0)
+        GLES30.glReadBuffer(GLES30.GL_NONE)
+        val status = GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER)
+        if (status != GLES30.GL_FRAMEBUFFER_COMPLETE) {
+            Log.w("GhaithRenderer", "Shadow FBO incomplete: $status")
+            shadowFbo = 0
+        }
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+    }
+
+    private fun ensureSceneFbo(width: Int, height: Int) {
+        if (sceneFbo != 0 && fboWidth == width && fboHeight == height) return
+        if (sceneFbo != 0) {
+            GLES30.glDeleteFramebuffers(1, intArrayOf(sceneFbo), 0)
+            GLES30.glDeleteTextures(1, intArrayOf(sceneColorTex), 0)
+            GLES30.glDeleteRenderbuffers(1, intArrayOf(sceneDepthRbo), 0)
+            sceneFbo = 0
+        }
+
+        fboWidth = width
+        fboHeight = height
+
+        val fbos = IntArray(1)
+        val texs = IntArray(1)
+        val rbos = IntArray(1)
+        GLES30.glGenFramebuffers(1, fbos, 0)
+        GLES30.glGenTextures(1, texs, 0)
+        GLES30.glGenRenderbuffers(1, rbos, 0)
+        sceneFbo = fbos[0]
+        sceneColorTex = texs[0]
+        sceneDepthRbo = rbos[0]
+
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, sceneColorTex)
+        val internalFmt = if (useHalfFloatFbo) GLES30.GL_RGBA16F else GLES30.GL_RGBA8
+        val pixType = if (useHalfFloatFbo) GLES30.GL_HALF_FLOAT else GLES30.GL_UNSIGNED_BYTE
+        GLES30.glTexImage2D(
+            GLES30.GL_TEXTURE_2D, 0, internalFmt,
+            width, height, 0, GLES30.GL_RGBA, pixType, null
+        )
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+
+        GLES30.glBindRenderbuffer(GLES30.GL_RENDERBUFFER, sceneDepthRbo)
+        GLES30.glRenderbufferStorage(GLES30.GL_RENDERBUFFER, GLES30.GL_DEPTH_COMPONENT24, width, height)
+
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, sceneFbo)
+        GLES30.glFramebufferTexture2D(GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, GLES30.GL_TEXTURE_2D, sceneColorTex, 0)
+        GLES30.glFramebufferRenderbuffer(GLES30.GL_FRAMEBUFFER, GLES30.GL_DEPTH_ATTACHMENT, GLES30.GL_RENDERBUFFER, sceneDepthRbo)
+
+        val status = GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER)
+        if (status != GLES30.GL_FRAMEBUFFER_COMPLETE && useHalfFloatFbo) {
+            Log.w("GhaithRenderer", "Half-float scene FBO failed ($status), falling back to RGBA8")
+            useHalfFloatFbo = false
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+            sceneFbo = 0
+            ensureSceneFbo(width, height)
+            return
+        }
+        if (status != GLES30.GL_FRAMEBUFFER_COMPLETE) {
+            Log.w("GhaithRenderer", "Scene FBO incomplete: $status")
+            sceneFbo = 0
+        }
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+    }
+
+    override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
+        screenWidth = width.coerceAtLeast(1)
+        screenHeight = height.coerceAtLeast(1)
+        GLES30.glViewport(0, 0, screenWidth, screenHeight)
+        ensureSceneFbo(screenWidth, screenHeight)
+    }
+
+    override fun onDrawFrame(gl: GL10?) {
+        val now = System.nanoTime()
+        val dt = ((now - lastFrameNs) / 1_000_000_000.0).toFloat().coerceIn(0.001f, 0.05f)
+        lastFrameNs = now
+
+        // Update all hardware sensors & feed live steering / brake / nitro / daylight into engine
+        sensors.updateFrame(dt)
+        engine.sensorSteer = sensors.sensorSteer
+        engine.sensorBrake = sensors.sensorBrake
+        engine.sensorBoost = sensors.sensorBoost
+        engine.ambientDaylight = sensors.ambientDaylight
+
+        engine.step(dt)
+        emitCarParticles(dt)
+        particles.update(dt)
+
+        val p = engine.player
+        val effectiveSteer = if (abs(engine.inputSteer) > 0.05f) engine.inputSteer else engine.sensorSteer
+        val isBoosting = (engine.inputBoost || engine.sensorBoost) && engine.nitro > 0.02f && engine.state == RaceState.RACING
+        boostSmooth = MathUtil.lerp(boostSmooth, if (isBoosting) 1f else 0f, dt * 6f)
+
+        audio.setParams(
+            speedNorm = (p.speed / 50f),
+            isBoosting = isBoosting,
+            isInWater = p.inWater,
+            isActive = (engine.state == RaceState.RACING || engine.state == RaceState.COUNTDOWN)
+        )
+
+        // Cinematic chase camera with dynamic FOV, subtle banking on turns & suspension feel
+        val speedNorm = (p.speed / 58f).coerceIn(0f, 1.15f)
+        val targetFov = 56f + speedNorm * 6f + boostSmooth * 10f
+        camFov = MathUtil.lerp(camFov, targetFov, dt * 6f)
+        val aspect = screenWidth.toFloat() / screenHeight.toFloat()
+        Matrix.perspectiveM(projMat, 0, camFov, aspect, 0.35f, 1300f)
+
+        val forwardX = sin(p.yaw)
+        val forwardZ = cos(p.yaw)
+        val rightX = cos(p.yaw)
+        val rightZ = -sin(p.yaw)
+
+        val desiredCam: Vec3
+        val desiredTarget: Vec3
+        if (engine.state == RaceState.TITLE) {
+            val orbit = sin(engine.time * 0.28f) * 0.36f
+            val dist = 8.4f
+            desiredCam = Vec3(
+                p.pos.x - sin(p.yaw + orbit) * dist,
+                p.pos.y + 3.25f + sin(engine.time * 0.45f) * 0.22f,
+                p.pos.z - cos(p.yaw + orbit) * dist
+            )
+            desiredTarget = Vec3(
+                p.pos.x + forwardX * 5.2f,
+                p.pos.y + 1.48f,
+                p.pos.z + forwardZ * 5.2f
+            )
+            camRoll = MathUtil.lerp(camRoll, 0f, dt * 4f)
+        } else {
+            val dist = 7.25f - boostSmooth * 0.40f
+            val shakeAmp = if (p.inWater) 0.075f else if (isBoosting) 0.055f else 0.015f
+            val shakeX = sin(engine.time * 43f) * shakeAmp
+            val shakeY = cos(engine.time * 51f) * shakeAmp * 0.7f
+            desiredCam = Vec3(
+                p.pos.x - forwardX * dist + rightX * (shakeX - effectiveSteer * 0.45f),
+                p.pos.y + 2.95f + shakeY - p.slopePitch * 1.4f,
+                p.pos.z - forwardZ * dist + rightZ * (shakeX - effectiveSteer * 0.45f)
+            )
+            desiredTarget = Vec3(
+                p.pos.x + forwardX * 9.8f,
+                p.pos.y + 1.42f - p.slopePitch * 3.0f,
+                p.pos.z + forwardZ * 9.8f
+            )
+            camRoll = MathUtil.lerp(camRoll, -effectiveSteer * 0.042f, dt * 6f)
+        }
+
+        val smooth = if (engine.state == RaceState.COUNTDOWN) 10f else 8.8f
+        camPos.x = MathUtil.lerp(camPos.x, desiredCam.x, dt * smooth)
+        camPos.y = MathUtil.lerp(camPos.y, desiredCam.y, dt * smooth)
+        camPos.z = MathUtil.lerp(camPos.z, desiredCam.z, dt * smooth)
+        camTarget.x = MathUtil.lerp(camTarget.x, desiredTarget.x, dt * 10.5f)
+        camTarget.y = MathUtil.lerp(camTarget.y, desiredTarget.y, dt * 10.5f)
+        camTarget.z = MathUtil.lerp(camTarget.z, desiredTarget.z, dt * 10.5f)
+
+        val upX = sin(camRoll) * rightX
+        val upZ = sin(camRoll) * rightZ
+        val upY = cos(camRoll)
+        Matrix.setLookAtM(
+            viewMat, 0,
+            camPos.x, camPos.y, camPos.z,
+            camTarget.x, camTarget.y, camTarget.z,
+            upX, upY, upZ
+        )
+        Matrix.multiplyMM(viewProjMat, 0, projMat, 0, viewMat, 0)
+
+        // Ambient Light Sensor dynamically shifts sun elevation: dark room = low twilight sunset, bright sun = higher noon desert light!
+        val sunElev = MathUtil.lerp(0.14f, 0.46f, engine.ambientDaylight)
+        val sunDir = Vec3(
+            forwardX * 0.78f + rightX * 0.42f,
+            sunElev,
+            forwardZ * 0.78f + rightZ * 0.42f
+        ).normalized()
+
+        val fogDensity = MathUtil.lerp(0.0096f, 0.0062f, engine.ambientDaylight)
+        val fogBoost = (engine.currentFogBoost + (1f - engine.ambientDaylight) * 0.25f).coerceIn(0f, 1.15f)
+
+        // === PASS 1: Real-Time Directional Shadow Map ===
+        if (shadowFbo != 0) {
+            renderShadowPass(p, forwardX, forwardZ, sunDir)
+        }
+
+        // === PASS 2: Main Linear PBR Render Pass (into Offscreen Scene FBO) ===
+        val targetFbo = if (sceneFbo != 0) sceneFbo else 0
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, targetFbo)
+        GLES30.glViewport(0, 0, screenWidth, screenHeight)
+        GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
+
+        // 2a. Sky Dome (rotation only)
+        System.arraycopy(viewMat, 0, skyViewMat, 0, 16)
+        skyViewMat[12] = 0f; skyViewMat[13] = 0f; skyViewMat[14] = 0f
+        Matrix.multiplyMM(skyViewProjMat, 0, projMat, 0, skyViewMat, 0)
+        GLES30.glDepthFunc(GLES30.GL_LEQUAL)
+        GLES30.glDisable(GLES30.GL_CULL_FACE)
+        skyShader.use()
+        skyShader.setMat4("uViewProj", skyViewProjMat)
+        skyShader.setVec3("uSunDir", sunDir.x, sunDir.y, sunDir.z)
+        skyShader.setFloat("uTime", engine.time)
+        skyShader.setFloat("uFogBoost", fogBoost)
+        skyMesh.draw()
+        GLES30.glEnable(GLES30.GL_CULL_FACE)
+        GLES30.glDepthFunc(GLES30.GL_LESS)
+
+        // Bind shared shadow map to unit 5
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE5)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, shadowDepthTex)
+
+        // 2b. Normal-mapped Voronoi cracked desert terrain + sandstone cliffs + start/finish arch + PCF shadows + caustics
+        terrainShader.use()
+        terrainShader.setMat4("uModel", identityMat)
+        terrainShader.setMat4("uViewProj", viewProjMat)
+        terrainShader.setMat4("uLightSpaceMatrix", lightSpaceMat)
+        terrainShader.setVec3("uCamPos", camPos.x, camPos.y, camPos.z)
+        terrainShader.setVec3("uSunDir", sunDir.x, sunDir.y, sunDir.z)
+        terrainShader.setFloat("uTime", engine.time)
+        terrainShader.setFloat("uWaterY", engine.track.getWaterSurfaceY())
+        terrainShader.setFloat("uFogDensity", fogDensity)
+        terrainShader.setFloat("uFogBoost", fogBoost)
+
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, roadTex.albedo)
+        terrainShader.setInt("uRoadAlbedo", 0)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, roadTex.normal)
+        terrainShader.setInt("uRoadNormal", 1)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE2)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, roadTex.roughness)
+        terrainShader.setInt("uRoadRough", 2)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE3)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, rockTex.albedo)
+        terrainShader.setInt("uRockAlbedo", 3)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE4)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, rockTex.normal)
+        terrainShader.setInt("uRockNormal", 4)
+        terrainShader.setInt("uShadowMap", 5)
+        terrainMesh.draw()
+
+        // 2c. Sculpted PBR Weathered Vehicles & 5-spoke Knobby Off-Road Wheels
+        carShader.use()
+        carShader.setMat4("uViewProj", viewProjMat)
+        carShader.setMat4("uLightSpaceMatrix", lightSpaceMat)
+        carShader.setVec3("uCamPos", camPos.x, camPos.y, camPos.z)
+        carShader.setVec3("uSunDir", sunDir.x, sunDir.y, sunDir.z)
+        carShader.setFloat("uFogDensity", fogDensity)
+        carShader.setFloat("uFogBoost", fogBoost)
+
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, weatherTex)
+        carShader.setInt("uWeatherTex", 0)
+        carShader.setInt("uShadowMap", 5)
+
+        for (car in engine.cars) {
+            drawCar(car, shadowPass = false)
+        }
+
+        // 2c-ii. Crisp stamped license plate "2234-A-9" on rear & front of the player's Defender 110
+        MathUtil.setTransform(
+            modelMat,
+            p.pos.x, p.pos.y, p.pos.z,
+            p.yaw, p.slopePitch + p.pitch, p.roll
+        )
+        plateShader.use()
+        plateShader.setMat4("uModel", modelMat)
+        plateShader.setMat4("uViewProj", viewProjMat)
+        plateShader.setMat4("uLightSpaceMatrix", lightSpaceMat)
+        plateShader.setVec3("uCamPos", camPos.x, camPos.y, camPos.z)
+        plateShader.setVec3("uSunDir", sunDir.x, sunDir.y, sunDir.z)
+        plateShader.setFloat("uFogDensity", fogDensity)
+        plateShader.setFloat("uFogBoost", fogBoost)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, plateTex)
+        plateShader.setInt("uPlateTex", 0)
+        plateShader.setInt("uShadowMap", 5)
+        platesMesh.draw()
+
+        // 2d. Wind-Simulated Tattered Red Flags with Backlit Subsurface Scattering (SSS)
+        GLES30.glDisable(GLES30.GL_CULL_FACE)
+        flagShader.use()
+        flagShader.setMat4("uViewProj", viewProjMat)
+        flagShader.setVec3("uCamPos", camPos.x, camPos.y, camPos.z)
+        flagShader.setVec3("uSunDir", sunDir.x, sunDir.y, sunDir.z)
+        flagShader.setFloat("uFogDensity", fogDensity)
+        flagShader.setFloat("uFogBoost", fogBoost)
+        flagShader.setFloat("uTime", engine.time)
+
+        for (car in engine.cars) {
+            if (!car.hasFlag) continue
+            MathUtil.setTransform(
+                modelMat,
+                car.pos.x, car.pos.y, car.pos.z,
+                car.yaw, car.slopePitch + car.pitch, car.roll
+            )
+            Matrix.setIdentityM(flagLocalMat, 0)
+            if (car.isPlayer) {
+                Matrix.translateM(flagLocalMat, 0, 0.92f, 3.24f, -2.30f)
+                Matrix.scaleM(flagLocalMat, 0, 0.92f, 0.92f, 0.92f)
+            } else {
+                Matrix.translateM(flagLocalMat, 0, -0.95f, 3.05f, -2.02f)
+                Matrix.scaleM(flagLocalMat, 0, 0.78f, 0.78f, 0.78f)
+            }
+            Matrix.multiplyMM(flagMat, 0, modelMat, 0, flagLocalMat, 0)
+            flagShader.setMat4("uModel", flagMat)
+            flagShader.setFloat("uSpeedFactor", (car.speed / 48f).coerceIn(0.12f, 1.35f))
+            flagShader.setVec3("uFlagColor", car.flagColor[0], car.flagColor[1], car.flagColor[2])
+            flagMesh.draw()
+        }
+        GLES30.glEnable(GLES30.GL_CULL_FACE)
+
+        // 2e. Oasis Water Surface with Fresnel Reflections, Animated Ripples, Caustics & Foam
+        GLES30.glEnable(GLES30.GL_BLEND)
+        GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
+        GLES30.glDepthMask(false)
+        waterShader.use()
+        waterShader.setMat4("uViewProj", viewProjMat)
+        waterShader.setVec3("uCamPos", camPos.x, camPos.y, camPos.z)
+        waterShader.setVec3("uSunDir", sunDir.x, sunDir.y, sunDir.z)
+        waterShader.setFloat("uTime", engine.time)
+        waterShader.setFloat("uFogDensity", fogDensity)
+        waterShader.setFloat("uFogBoost", fogBoost)
+        waterMesh.draw()
+        GLES30.glDepthMask(true)
+        GLES30.glDisable(GLES30.GL_BLEND)
+
+        // 2f. Sun-lit Dust Plumes, Oasis Water Sprays & Nitro Exhaust Flames
+        particles.draw(
+            particleShader, viewProjMat, screenHeight.toFloat(),
+            camPos.x, camPos.y, camPos.z,
+            sunDir.x, sunDir.y, sunDir.z
+        )
+
+        // === PASS 3: Full-Screen Cinematic Bloom + ACES Filmic Tone Mapping ===
+        if (sceneFbo != 0) {
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+            GLES30.glViewport(0, 0, screenWidth, screenHeight)
+            GLES30.glDisable(GLES30.GL_DEPTH_TEST)
+
+            postShader.use()
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, sceneColorTex)
+            postShader.setInt("uSceneTex", 0)
+            postShader.setVec2("uTexelSize", 1f / screenWidth.toFloat(), 1f / screenHeight.toFloat())
+            postShader.setFloat("uBoostAmt", boostSmooth)
+            postShader.setFloat("uSpeedNorm", speedNorm)
+            quadMesh.draw()
+
+            GLES30.glEnable(GLES30.GL_DEPTH_TEST)
+        }
+
+        // HUD updates at ~30Hz
+        hudAccum += dt
+        if (hudAccum >= 0.033f) {
+            hudAccum = 0f
+            onHudUpdate(engine.getSnapshot(), sensors.getHudInfo())
+        }
+    }
+
+    private fun renderShadowPass(player: CarEntity, fx: Float, fz: Float, sunDir: Vec3) {
+        val focusX = player.pos.x + fx * 18f
+        val focusY = player.pos.y
+        val focusZ = player.pos.z + fz * 18f
+
+        val sunPosX = focusX + sunDir.x * 68f
+        val sunPosY = focusY + sunDir.y * 68f
+        val sunPosZ = focusZ + sunDir.z * 68f
+
+        Matrix.setLookAtM(lightViewMat, 0, sunPosX, sunPosY, sunPosZ, focusX, focusY, focusZ, 0f, 1f, 0f)
+        Matrix.orthoM(lightProjMat, 0, -38f, 38f, -38f, 38f, 10f, 160f)
+        Matrix.multiplyMM(lightSpaceMat, 0, lightProjMat, 0, lightViewMat, 0)
+
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, shadowFbo)
+        GLES30.glViewport(0, 0, shadowSize, shadowSize)
+        GLES30.glClear(GLES30.GL_DEPTH_BUFFER_BIT)
+        GLES30.glCullFace(GLES30.GL_FRONT) // Reduces shadow acne on thin car panels
+
+        shadowShader.use()
+        // Render terrain shadows (for canyon wall overhang/boulder/arch cast shadows)
+        Matrix.multiplyMM(lightMvpMat, 0, lightSpaceMat, 0, identityMat, 0)
+        shadowShader.setMat4("uLightSpaceMVP", lightMvpMat)
+        terrainMesh.draw()
+
+        // Render all cars & wheels into the shadow map
+        for (car in engine.cars) {
+            drawCar(car, shadowPass = true)
+        }
+
+        GLES30.glCullFace(GLES30.GL_BACK)
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+    }
+
+    private fun drawCar(car: CarEntity, shadowPass: Boolean) {
+        MathUtil.setTransform(
+            modelMat,
+            car.pos.x, car.pos.y, car.pos.z,
+            car.yaw, car.slopePitch + car.pitch, car.roll
+        )
+
+        if (shadowPass) {
+            Matrix.multiplyMM(lightMvpMat, 0, lightSpaceMat, 0, modelMat, 0)
+            shadowShader.setMat4("uLightSpaceMVP", lightMvpMat)
+        } else {
+            carShader.setMat4("uModel", modelMat)
+            carShader.setFloat("uBrakeGlow", if (car.isPlayer && (engine.inputBrake || engine.sensorBrake)) 1.0f else 0.16f)
+            carShader.setFloat("uWetness", car.wetness)
+        }
+
+        if (car.isPlayer) {
+            playerCarMesh.draw()
+        } else {
+            rivalMeshes[car.archetype.coerceIn(0, rivalMeshes.size - 1)].draw()
+        }
+
+        // Four chunky off-road 5-spoke wheels
+        val wheelOffsets = when (car.archetype) {
+            -1 -> arrayOf( // Classic Land Rover Defender 110 long wheelbase
+                floatArrayOf(-1.06f, 0.48f, 1.52f, 1f),
+                floatArrayOf(1.06f, 0.48f, 1.52f, 1f),
+                floatArrayOf(-1.06f, 0.48f, -1.48f, 0f),
+                floatArrayOf(1.06f, 0.48f, -1.48f, 0f)
+            )
+            0 -> arrayOf(
+                floatArrayOf(-1.14f, 0.48f, 1.44f, 1f),
+                floatArrayOf(1.14f, 0.48f, 1.44f, 1f),
+                floatArrayOf(-1.14f, 0.48f, -1.44f, 0f),
+                floatArrayOf(1.14f, 0.48f, -1.44f, 0f)
+            )
+            2 -> arrayOf(
+                floatArrayOf(-1.02f, 0.45f, 1.32f, 1f),
+                floatArrayOf(1.02f, 0.45f, 1.32f, 1f),
+                floatArrayOf(-1.10f, 0.48f, -1.28f, 0f),
+                floatArrayOf(1.10f, 0.48f, -1.28f, 0f)
+            )
+            else -> arrayOf(
+                floatArrayOf(-1.08f, 0.46f, 1.36f, 1f),
+                floatArrayOf(1.08f, 0.46f, 1.36f, 1f),
+                floatArrayOf(-1.10f, 0.46f, -1.34f, 0f),
+                floatArrayOf(1.10f, 0.46f, -1.34f, 0f)
+            )
+        }
+
+        for (wo in wheelOffsets) {
+            Matrix.setIdentityM(wheelLocalMat, 0)
+            Matrix.translateM(wheelLocalMat, 0, wo[0], wo[1], wo[2])
+            if (wo[3] > 0.5f) {
+                Matrix.rotateM(wheelLocalMat, 0, -car.steerAngle * MathUtil.RAD_TO_DEG, 0f, 1f, 0f)
+            }
+            Matrix.rotateM(wheelLocalMat, 0, car.wheelSpin * MathUtil.RAD_TO_DEG, 1f, 0f, 0f)
+            Matrix.multiplyMM(wheelMat, 0, modelMat, 0, wheelLocalMat, 0)
+
+            if (shadowPass) {
+                Matrix.multiplyMM(lightMvpMat, 0, lightSpaceMat, 0, wheelMat, 0)
+                shadowShader.setMat4("uLightSpaceMVP", lightMvpMat)
+            } else {
+                carShader.setMat4("uModel", wheelMat)
+            }
+            wheelMesh.draw()
+        }
+    }
+
+    private fun emitCarParticles(dt: Float) {
+        emitAccum += dt
+        if (emitAccum < 0.024f) return
+        emitAccum = 0f
+
+        for (car in engine.cars) {
+            if (car.speed < 7f) continue
+            val fx = sin(car.yaw)
+            val fz = cos(car.yaw)
+            val rx = cos(car.yaw)
+            val rz = -sin(car.yaw)
+            val intensity = (car.speed / 46f).coerceIn(0.28f, 1.25f)
+
+            for (side in floatArrayOf(-1.04f, 1.04f)) {
+                val wx = car.pos.x - fx * 1.48f + rx * side
+                val wz = car.pos.z - fz * 1.48f + rz * side
+                if (car.inWater) {
+                    particles.emitWaterSplash(wx, engine.track.getWaterSurfaceY(), wz, intensity)
+                } else {
+                    particles.emitDust(wx, car.pos.y, wz, intensity)
+                }
+            }
+
+            if (car.isPlayer && (engine.inputBoost || engine.sensorBoost) && engine.nitro > 0.02f && engine.state == RaceState.RACING) {
+                // Match Defender 110 twin rear exhausts on left side (+X = 0.56f, 0.72f)
+                for (ex in floatArrayOf(0.56f, 0.72f)) {
+                    particles.emitNitro(
+                        car.pos.x - fx * 2.56f + rx * ex,
+                        car.pos.y + 0.36f,
+                        car.pos.z - fz * 2.56f + rz * ex,
+                        fx, fz
+                    )
+                }
+            }
+        }
+    }
+}
