@@ -9,6 +9,7 @@ import com.elkaddiri.rgaith.game.CarEntity
 import com.elkaddiri.rgaith.game.GameEngine
 import com.elkaddiri.rgaith.game.HudSnapshot
 import com.elkaddiri.rgaith.game.RaceState
+import com.elkaddiri.rgaith.game.TrackType
 import com.elkaddiri.rgaith.math.MathUtil
 import com.elkaddiri.rgaith.math.Vec3
 import com.elkaddiri.rgaith.sensors.SensorController
@@ -93,6 +94,7 @@ class GameRenderer(
     private var camFov = 58f
     private var camRoll = 0f
     private var boostSmooth = 0f
+    private var builtTrackType: TrackType = engine.track.type
     private var screenWidth = 1080
     private var screenHeight = 2400
 
@@ -336,16 +338,27 @@ class GameRenderer(
         )
         Matrix.multiplyMM(viewProjMat, 0, projMat, 0, viewMat, 0)
 
-        // Ambient Light Sensor dynamically shifts sun elevation: dark room = low twilight sunset, bright sun = higher noon desert light!
-        val sunElev = MathUtil.lerp(0.14f, 0.46f, engine.ambientDaylight)
+        // Rebuild terrain & water GPU meshes safely on the GL thread when user switches track biome
+        val currentTrack = engine.track
+        val tr = currentTrack.type
+        if (tr != builtTrackType) {
+            terrainMesh.release()
+            waterMesh.release()
+            terrainMesh = MeshBuilder.buildCanyonTerrain(currentTrack)
+            waterMesh = MeshBuilder.buildWaterSurface(currentTrack)
+            builtTrackType = tr
+        }
+
+        // Ambient Light Sensor shifts sun elevation relative to each biome's natural sun height
+        val sunElev = (tr.sunElevBase + MathUtil.lerp(-0.10f, 0.18f, engine.ambientDaylight)).coerceIn(0.10f, 0.56f)
         val sunDir = Vec3(
             forwardX * 0.78f + rightX * 0.42f,
             sunElev,
             forwardZ * 0.78f + rightZ * 0.42f
         ).normalized()
 
-        val fogDensity = MathUtil.lerp(0.0096f, 0.0062f, engine.ambientDaylight)
-        val fogBoost = (engine.currentFogBoost + (1f - engine.ambientDaylight) * 0.25f).coerceIn(0f, 1.15f)
+        val fogDensity = (tr.fogDensity * MathUtil.lerp(1.18f, 0.86f, engine.ambientDaylight))
+        val fogBoost = (engine.currentFogBoost + (1f - engine.ambientDaylight) * 0.22f).coerceIn(0f, 1.15f)
 
         // === PASS 1: Real-Time Directional Shadow Map ===
         if (shadowFbo != 0) {
@@ -358,7 +371,7 @@ class GameRenderer(
         GLES30.glViewport(0, 0, screenWidth, screenHeight)
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
 
-        // 2a. Sky Dome (rotation only)
+        // 2a. Sky Dome (per-biome Rayleigh/Mie gradient)
         System.arraycopy(viewMat, 0, skyViewMat, 0, 16)
         skyViewMat[12] = 0f; skyViewMat[13] = 0f; skyViewMat[14] = 0f
         Matrix.multiplyMM(skyViewProjMat, 0, projMat, 0, skyViewMat, 0)
@@ -367,6 +380,9 @@ class GameRenderer(
         skyShader.use()
         skyShader.setMat4("uViewProj", skyViewProjMat)
         skyShader.setVec3("uSunDir", sunDir.x, sunDir.y, sunDir.z)
+        skyShader.setVec3("uSkyHorizon", tr.skyHorizon[0], tr.skyHorizon[1], tr.skyHorizon[2])
+        skyShader.setVec3("uSkyMid", tr.skyMid[0], tr.skyMid[1], tr.skyMid[2])
+        skyShader.setVec3("uSkyZenith", tr.skyZenith[0], tr.skyZenith[1], tr.skyZenith[2])
         skyShader.setFloat("uTime", engine.time)
         skyShader.setFloat("uFogBoost", fogBoost)
         skyMesh.draw()
@@ -377,15 +393,21 @@ class GameRenderer(
         GLES30.glActiveTexture(GLES30.GL_TEXTURE5)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, shadowDepthTex)
 
-        // 2b. Normal-mapped Voronoi cracked desert terrain + sandstone cliffs + start/finish arch + PCF shadows + caustics
+        // 2b. Normal-mapped biome terrain + cliffs/dunes/peaks + snow caps + trees + PCF shadows + caustics
         terrainShader.use()
         terrainShader.setMat4("uModel", identityMat)
         terrainShader.setMat4("uViewProj", viewProjMat)
         terrainShader.setMat4("uLightSpaceMatrix", lightSpaceMat)
         terrainShader.setVec3("uCamPos", camPos.x, camPos.y, camPos.z)
         terrainShader.setVec3("uSunDir", sunDir.x, sunDir.y, sunDir.z)
+        terrainShader.setVec3("uFogColor", tr.fogColor[0], tr.fogColor[1], tr.fogColor[2])
+        terrainShader.setVec3("uFogSunColor", tr.fogSunColor[0], tr.fogSunColor[1], tr.fogSunColor[2])
+        terrainShader.setVec3("uRockTintLow", tr.rockTintLow[0], tr.rockTintLow[1], tr.rockTintLow[2])
+        terrainShader.setVec3("uRockTintHigh", tr.rockTintHigh[0], tr.rockTintHigh[1], tr.rockTintHigh[2])
+        terrainShader.setVec3("uLedgeDustColor", tr.ledgeDustColor[0], tr.ledgeDustColor[1], tr.ledgeDustColor[2])
+        terrainShader.setFloat("uSnowCap", tr.snowCap)
         terrainShader.setFloat("uTime", engine.time)
-        terrainShader.setFloat("uWaterY", engine.track.getWaterSurfaceY())
+        terrainShader.setFloat("uWaterY", currentTrack.getWaterSurfaceY())
         terrainShader.setFloat("uFogDensity", fogDensity)
         terrainShader.setFloat("uFogBoost", fogBoost)
 
@@ -407,12 +429,14 @@ class GameRenderer(
         terrainShader.setInt("uShadowMap", 5)
         terrainMesh.draw()
 
-        // 2c. Sculpted PBR Weathered Vehicles & 5-spoke Knobby Off-Road Wheels
+        // 2c. Sculpted PBR Weathered Vehicles & 5-spoke Knobby Off-Road Wheels (12 racers!)
         carShader.use()
         carShader.setMat4("uViewProj", viewProjMat)
         carShader.setMat4("uLightSpaceMatrix", lightSpaceMat)
         carShader.setVec3("uCamPos", camPos.x, camPos.y, camPos.z)
         carShader.setVec3("uSunDir", sunDir.x, sunDir.y, sunDir.z)
+        carShader.setVec3("uFogColor", tr.fogColor[0], tr.fogColor[1], tr.fogColor[2])
+        carShader.setVec3("uFogSunColor", tr.fogSunColor[0], tr.fogSunColor[1], tr.fogSunColor[2])
         carShader.setFloat("uFogDensity", fogDensity)
         carShader.setFloat("uFogBoost", fogBoost)
 
@@ -437,6 +461,7 @@ class GameRenderer(
         plateShader.setMat4("uLightSpaceMatrix", lightSpaceMat)
         plateShader.setVec3("uCamPos", camPos.x, camPos.y, camPos.z)
         plateShader.setVec3("uSunDir", sunDir.x, sunDir.y, sunDir.z)
+        plateShader.setVec3("uFogColor", tr.fogColor[0], tr.fogColor[1], tr.fogColor[2])
         plateShader.setFloat("uFogDensity", fogDensity)
         plateShader.setFloat("uFogBoost", fogBoost)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
@@ -445,12 +470,13 @@ class GameRenderer(
         plateShader.setInt("uShadowMap", 5)
         platesMesh.draw()
 
-        // 2d. Wind-Simulated Tattered Red Flags with Backlit Subsurface Scattering (SSS)
+        // 2d. Wind-Simulated Tattered Flags with Backlit Subsurface Scattering (SSS)
         GLES30.glDisable(GLES30.GL_CULL_FACE)
         flagShader.use()
         flagShader.setMat4("uViewProj", viewProjMat)
         flagShader.setVec3("uCamPos", camPos.x, camPos.y, camPos.z)
         flagShader.setVec3("uSunDir", sunDir.x, sunDir.y, sunDir.z)
+        flagShader.setVec3("uFogColor", tr.fogColor[0], tr.fogColor[1], tr.fogColor[2])
         flagShader.setFloat("uFogDensity", fogDensity)
         flagShader.setFloat("uFogBoost", fogBoost)
         flagShader.setFloat("uTime", engine.time)
@@ -481,7 +507,7 @@ class GameRenderer(
         }
         GLES30.glEnable(GLES30.GL_CULL_FACE)
 
-        // 2e. Oasis Water Surface with Fresnel Reflections, Animated Ripples, Caustics & Foam
+        // 2e. Oasis / Stream / Mud / Ocean Water Surface with Fresnel Reflections, Caustics & Foam
         GLES30.glEnable(GLES30.GL_BLEND)
         GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
         GLES30.glDepthMask(false)
@@ -489,6 +515,8 @@ class GameRenderer(
         waterShader.setMat4("uViewProj", viewProjMat)
         waterShader.setVec3("uCamPos", camPos.x, camPos.y, camPos.z)
         waterShader.setVec3("uSunDir", sunDir.x, sunDir.y, sunDir.z)
+        waterShader.setVec3("uWaterTint", tr.waterTint[0], tr.waterTint[1], tr.waterTint[2])
+        waterShader.setVec3("uFogColor", tr.fogColor[0], tr.fogColor[1], tr.fogColor[2])
         waterShader.setFloat("uTime", engine.time)
         waterShader.setFloat("uFogDensity", fogDensity)
         waterShader.setFloat("uFogBoost", fogBoost)
@@ -668,7 +696,8 @@ class GameRenderer(
                 if (car.inWater) {
                     particles.emitWaterSplash(wx, engine.track.getWaterSurfaceY(), wz, intensity)
                 } else {
-                    particles.emitDust(wx, car.pos.y, wz, intensity)
+                    val dc = engine.track.type.dustColor
+                    particles.emitDust(wx, car.pos.y, wz, intensity, dc[0], dc[1], dc[2])
                 }
             }
 

@@ -54,7 +54,10 @@ class ParticleSystem(private val maxParticles: Int = 520) {
         GLES30.glBindVertexArray(0)
     }
 
-    fun emitDust(x: Float, y: Float, z: Float, intensity: Float) {
+    fun emitDust(
+        x: Float, y: Float, z: Float, intensity: Float,
+        dustR: Float = 0.85f, dustG: Float = 0.60f, dustB: Float = 0.36f
+    ) {
         val i = cursor
         cursor = (cursor + 1) % maxParticles
         px[i] = x + (rng.nextFloat() - 0.5f) * 0.45f
@@ -67,9 +70,9 @@ class ParticleSystem(private val maxParticles: Int = 520) {
         life[i] = l
         maxLife[i] = l
         size[i] = 2.6f + rng.nextFloat() * 3.4f * intensity
-        cr[i] = 0.85f
-        cg[i] = 0.60f
-        cb[i] = 0.36f
+        cr[i] = dustR
+        cg[i] = dustG
+        cb[i] = dustB
         ca[i] = 0.36f * intensity
     }
 

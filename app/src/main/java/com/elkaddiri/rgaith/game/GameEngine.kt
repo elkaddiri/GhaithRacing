@@ -54,14 +54,15 @@ data class HudSnapshot(
     val raceTimeSec: Float,
     val bestTimeSec: Float,
     val inWater: Boolean,
-    val fogBoost: Float
+    val fogBoost: Float,
+    val trackType: TrackType = TrackType.CANYON
 )
 
 /**
- * Core racing simulation: player handling, 5 AI desert racers, laps,
- * ranking, collisions, nitro boost, and volumetric fog/water zone queries.
+ * Core racing simulation: player handling, 11 AI desert racers, laps,
+ * ranking, collisions, nitro boost, and live selectable biomes.
  */
-class GameEngine(val track: DesertTrack = DesertTrack()) {
+class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON)) {
     val totalLaps = 3
     val cars = ArrayList<CarEntity>(12)
     val player: CarEntity
@@ -181,6 +182,29 @@ class GameEngine(val track: DesertTrack = DesertTrack()) {
             c.headingOffset = 0f
             c.finished = false
             c.finishTime = 0f
+        }
+        syncAllCarTransforms()
+    }
+
+    @Synchronized
+    fun setTrackType(newType: TrackType) {
+        if (track.type == newType) return
+        track = DesertTrack(newType)
+        currentFogBoost = newType.baseFogBoost
+        player.s = 16f
+        player.lateral = 0f
+        player.lap = 1
+        player.speed = 28f
+        val startS = floatArrayOf(56f, 48f, 42f, 36f, 30f, 24f, 14f, 11f, 4f, 2f, -4f)
+        val startL = floatArrayOf(-3.6f, 3.4f, -0.4f, 5.2f, -4.4f, 2.8f, -5.0f, 4.8f, -3.0f, 3.2f, -0.6f)
+        for (i in 1 until cars.size) {
+            val c = cars[i]
+            val ws = if (startS[i - 1] < 0f) startS[i - 1] + track.totalLength else startS[i - 1]
+            c.s = ws
+            c.lateral = startL[i - 1]
+            c.aiTargetLat = startL[i - 1]
+            c.lap = if (startS[i - 1] < 0f) 0 else 1
+            c.speed = 28f
         }
         syncAllCarTransforms()
     }
@@ -454,7 +478,8 @@ class GameEngine(val track: DesertTrack = DesertTrack()) {
             raceTimeSec = raceTime,
             bestTimeSec = bestTime,
             inWater = player.inWater,
-            fogBoost = currentFogBoost
+            fogBoost = currentFogBoost,
+            trackType = track.type
         )
     }
 }

@@ -55,6 +55,14 @@ class MainActivity : AppCompatActivity() {
             onToggleMute = { audio.toggleMute() }
             onToggleSensors = { sensors.toggleEnabled() }
             onCalibrateSensors = { sensors.calibrateZero() }
+            onPrevTrack = {
+                sensors.hapticTap(20L)
+                engine.setTrackType(engine.track.type.prev())
+            }
+            onNextTrack = {
+                sensors.hapticTap(20L)
+                engine.setTrackType(engine.track.type.next())
+            }
             onSteerChanged = { engine.inputSteer = it }
             onBoostChanged = { engine.inputBoost = it }
             onBrakeChanged = { engine.inputBrake = it }

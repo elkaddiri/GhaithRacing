@@ -33,6 +33,8 @@ class HudOverlayView(context: Context) : View(context) {
     var onToggleMute: (() -> Boolean)? = null
     var onToggleSensors: (() -> Boolean)? = null
     var onCalibrateSensors: (() -> Unit)? = null
+    var onPrevTrack: (() -> Unit)? = null
+    var onNextTrack: (() -> Unit)? = null
     var onSteerChanged: ((Float) -> Unit)? = null
     var onBoostChanged: ((Boolean) -> Unit)? = null
     var onBrakeChanged: ((Boolean) -> Unit)? = null
@@ -90,6 +92,9 @@ class HudOverlayView(context: Context) : View(context) {
     private val creditsCardRect = RectF()
     private val creditsCloseRect = RectF()
     private val creditsEmailRect = RectF()
+    private val trackBarRect = RectF()
+    private val trackPrevRect = RectF()
+    private val trackNextRect = RectF()
     private val leftSteerRect = RectF()
     private val rightSteerRect = RectF()
     private val boostBtnRect = RectF()
@@ -220,8 +225,37 @@ class HudOverlayView(context: Context) : View(context) {
         canvas.drawText("Developed by Mourad El kaddiri · elkaddirimourad@gmail.com", w * 0.5f, h * 0.946f, subPaint)
         subPaint.textSize = 10f * dp
         subPaint.color = Color.argb(180, 255, 224, 178)
-        canvas.drawText("com.elkaddiri.rgaith · v1.0.2", w * 0.5f, h * 0.970f, subPaint)
+        canvas.drawText("com.elkaddiri.rgaith · v1.0.3", w * 0.5f, h * 0.970f, subPaint)
         subPaint.color = Color.argb(235, 255, 224, 178)
+
+        // Interactive Track Biome Selector Bar right above RACE button!
+        val tbW = minOf(w - 44f * dp, 290f * dp)
+        val tbH = 48f * dp
+        trackBarRect.set((w - tbW) * 0.5f, h * 0.655f, (w + tbW) * 0.5f, h * 0.655f + tbH)
+        trackPrevRect.set(trackBarRect.left, trackBarRect.top, trackBarRect.left + 58f * dp, trackBarRect.bottom)
+        trackNextRect.set(trackBarRect.right - 58f * dp, trackBarRect.top, trackBarRect.right, trackBarRect.bottom)
+
+        fillPaint.color = Color.argb(145, 26, 13, 8)
+        canvas.drawRoundRect(trackBarRect, 24f * dp, 24f * dp, fillPaint)
+        strokePaint.color = Color.argb(175, 255, 214, 148)
+        canvas.drawRoundRect(trackBarRect, 24f * dp, 24f * dp, strokePaint)
+
+        titlePaint.textSize = 20f * dp
+        val arrowY = trackBarRect.centerY() - (titlePaint.descent() + titlePaint.ascent()) * 0.5f
+        canvas.drawText("◀", trackPrevRect.centerX(), arrowY, titlePaint)
+        canvas.drawText("▶", trackNextRect.centerX(), arrowY, titlePaint)
+
+        val curTrack = snap.trackType
+        titlePaint.textSize = 15.5f * dp
+        canvas.drawText("${curTrack.labelAr} · ${curTrack.labelEn}", w * 0.5f, trackBarRect.top + 22f * dp, titlePaint)
+
+        // Compact 5-dot biome index indicator
+        val dotGap = 12f * dp
+        val startDotX = w * 0.5f - (4 * dotGap) * 0.5f
+        for (i in 0 until 5) {
+            fillPaint.color = if (i == curTrack.ordinal) Color.rgb(255, 198, 92) else Color.argb(110, 255, 232, 196)
+            canvas.drawCircle(startDotX + i * dotGap, trackBarRect.bottom - 11f * dp, if (i == curTrack.ordinal) 3.8f * dp else 2.5f * dp, fillPaint)
+        }
 
         // Large play button
         val bw = 216f * dp
@@ -333,6 +367,11 @@ class HudOverlayView(context: Context) : View(context) {
         canvas.drawText("LAP ${snap.lap}/${snap.totalLaps}", 28f * dp, 50f * dp, labelPaint)
         labelPaint.textSize = 12f * dp
         canvas.drawText(formatTime(snap.raceTimeSec), 104f * dp, 50f * dp, labelPaint)
+
+        // Subtle track name tag centered at very top edge
+        subPaint.textSize = 11f * dp
+        subPaint.color = Color.argb(225, 255, 236, 200)
+        canvas.drawText("${snap.trackType.labelAr} · ${snap.trackType.labelEn}", w * 0.5f, 66f * dp, subPaint)
 
         // Top nitro bar centered
         val barW = 110f * dp
@@ -490,6 +529,14 @@ class HudOverlayView(context: Context) : View(context) {
                     if (aboutBtnRect.contains(x, y)) {
                         showCredits = true
                         invalidate()
+                        return true
+                    }
+                    if (trackPrevRect.contains(x, y)) {
+                        onPrevTrack?.invoke()
+                        return true
+                    }
+                    if (trackNextRect.contains(x, y)) {
+                        onNextTrack?.invoke()
                         return true
                     }
                     if (titleSensBtnRect.contains(x, y)) {

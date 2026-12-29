@@ -3,10 +3,167 @@ package com.elkaddiri.rgaith.game
 import com.elkaddiri.rgaith.math.MathUtil
 import com.elkaddiri.rgaith.math.Vec3
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
+
+enum class TrackType(
+    val id: String,
+    val labelAr: String,
+    val labelEn: String,
+    val halfWidthBase: Float,
+    val fogDensity: Float,
+    val baseFogBoost: Float,
+    val sunElevBase: Float,
+    val snowCap: Float,           // 0 = none, 1 = strong alpine snow caps on high rock
+    val roadColCenter: FloatArray,
+    val roadColEdge: FloatArray,
+    val cliffColLow: FloatArray,
+    val cliffColHigh: FloatArray,
+    val rockTintLow: FloatArray,
+    val rockTintHigh: FloatArray,
+    val skyHorizon: FloatArray,
+    val skyMid: FloatArray,
+    val skyZenith: FloatArray,
+    val fogColor: FloatArray,
+    val fogSunColor: FloatArray,
+    val waterTint: FloatArray,
+    val dustColor: FloatArray,
+    val ledgeDustColor: FloatArray
+) {
+    CANYON(
+        id = "canyon",
+        labelAr = "كانيون",
+        labelEn = "CANYON",
+        halfWidthBase = 11.8f,
+        fogDensity = 0.0078f,
+        baseFogBoost = 0.25f,
+        sunElevBase = 0.26f,
+        snowCap = 0f,
+        roadColCenter = floatArrayOf(0.92f, 0.72f, 0.56f, 0.0f),
+        roadColEdge = floatArrayOf(0.84f, 0.56f, 0.36f, 0.12f),
+        cliffColLow = floatArrayOf(0.75f, 0.38f, 0.22f, 0.90f),
+        cliffColHigh = floatArrayOf(0.68f, 0.30f, 0.18f, 1.0f),
+        rockTintLow = floatArrayOf(0.80f, 0.44f, 0.28f),
+        rockTintHigh = floatArrayOf(1.05f, 0.95f, 0.85f),
+        skyHorizon = floatArrayOf(1.15f, 0.62f, 0.25f),
+        skyMid = floatArrayOf(0.72f, 0.44f, 0.30f),
+        skyZenith = floatArrayOf(0.11f, 0.26f, 0.56f),
+        fogColor = floatArrayOf(0.76f, 0.44f, 0.20f),
+        fogSunColor = floatArrayOf(1.38f, 0.92f, 0.44f),
+        waterTint = floatArrayOf(0.14f, 0.16f, 0.14f),
+        dustColor = floatArrayOf(0.85f, 0.60f, 0.36f),
+        ledgeDustColor = floatArrayOf(0.78f, 0.50f, 0.28f)
+    ),
+    MOUNTAINS(
+        id = "mountains",
+        labelAr = "جبال الأطلس",
+        labelEn = "MOUNTAINS",
+        halfWidthBase = 10.6f,
+        fogDensity = 0.0068f,
+        baseFogBoost = 0.18f,
+        sunElevBase = 0.36f,
+        snowCap = 1.0f,
+        roadColCenter = floatArrayOf(0.66f, 0.64f, 0.62f, 0.0f),
+        roadColEdge = floatArrayOf(0.56f, 0.54f, 0.50f, 0.16f),
+        cliffColLow = floatArrayOf(0.46f, 0.48f, 0.52f, 0.92f),
+        cliffColHigh = floatArrayOf(0.74f, 0.78f, 0.84f, 1.0f),
+        rockTintLow = floatArrayOf(0.58f, 0.62f, 0.68f),
+        rockTintHigh = floatArrayOf(0.88f, 0.92f, 0.98f),
+        skyHorizon = floatArrayOf(0.88f, 0.90f, 0.96f),
+        skyMid = floatArrayOf(0.46f, 0.64f, 0.88f),
+        skyZenith = floatArrayOf(0.08f, 0.22f, 0.54f),
+        fogColor = floatArrayOf(0.62f, 0.70f, 0.82f),
+        fogSunColor = floatArrayOf(1.22f, 1.12f, 0.96f),
+        waterTint = floatArrayOf(0.08f, 0.18f, 0.24f),
+        dustColor = floatArrayOf(0.76f, 0.76f, 0.78f),
+        ledgeDustColor = floatArrayOf(0.92f, 0.94f, 0.98f)
+    ),
+    DESERT(
+        id = "desert",
+        labelAr = "الصحراء",
+        labelEn = "DESERT",
+        halfWidthBase = 15.8f,
+        fogDensity = 0.0086f,
+        baseFogBoost = 0.42f,
+        sunElevBase = 0.30f,
+        snowCap = 0f,
+        roadColCenter = floatArrayOf(0.98f, 0.80f, 0.52f, 0.0f),
+        roadColEdge = floatArrayOf(0.94f, 0.72f, 0.42f, 0.06f),
+        cliffColLow = floatArrayOf(0.92f, 0.68f, 0.36f, 0.42f),
+        cliffColHigh = floatArrayOf(0.88f, 0.62f, 0.30f, 0.55f),
+        rockTintLow = floatArrayOf(0.96f, 0.74f, 0.44f),
+        rockTintHigh = floatArrayOf(1.02f, 0.84f, 0.56f),
+        skyHorizon = floatArrayOf(1.28f, 0.82f, 0.36f),
+        skyMid = floatArrayOf(0.90f, 0.64f, 0.36f),
+        skyZenith = floatArrayOf(0.18f, 0.38f, 0.68f),
+        fogColor = floatArrayOf(0.92f, 0.64f, 0.30f),
+        fogSunColor = floatArrayOf(1.48f, 1.08f, 0.52f),
+        waterTint = floatArrayOf(0.12f, 0.24f, 0.22f),
+        dustColor = floatArrayOf(0.94f, 0.76f, 0.44f),
+        ledgeDustColor = floatArrayOf(0.96f, 0.78f, 0.46f)
+    ),
+    OFFROAD(
+        id = "offroad",
+        labelAr = "طرق وعرة",
+        labelEn = "OFF-ROAD",
+        halfWidthBase = 9.8f,
+        fogDensity = 0.0082f,
+        baseFogBoost = 0.28f,
+        sunElevBase = 0.28f,
+        snowCap = 0f,
+        roadColCenter = floatArrayOf(0.56f, 0.42f, 0.30f, 0.0f),
+        roadColEdge = floatArrayOf(0.42f, 0.36f, 0.22f, 0.18f),
+        cliffColLow = floatArrayOf(0.32f, 0.38f, 0.22f, 0.82f),
+        cliffColHigh = floatArrayOf(0.40f, 0.36f, 0.26f, 1.0f),
+        rockTintLow = floatArrayOf(0.46f, 0.50f, 0.34f),
+        rockTintHigh = floatArrayOf(0.68f, 0.64f, 0.52f),
+        skyHorizon = floatArrayOf(0.86f, 0.78f, 0.58f),
+        skyMid = floatArrayOf(0.50f, 0.58f, 0.54f),
+        skyZenith = floatArrayOf(0.16f, 0.30f, 0.46f),
+        fogColor = floatArrayOf(0.50f, 0.52f, 0.40f),
+        fogSunColor = floatArrayOf(1.10f, 0.92f, 0.60f),
+        waterTint = floatArrayOf(0.16f, 0.14f, 0.09f),
+        dustColor = floatArrayOf(0.56f, 0.42f, 0.28f),
+        ledgeDustColor = floatArrayOf(0.34f, 0.42f, 0.20f)
+    ),
+    COASTAL(
+        id = "coastal",
+        labelAr = "الساحل",
+        labelEn = "COASTAL",
+        halfWidthBase = 12.2f,
+        fogDensity = 0.0058f,
+        baseFogBoost = 0.12f,
+        sunElevBase = 0.32f,
+        snowCap = 0f,
+        roadColCenter = floatArrayOf(0.90f, 0.82f, 0.66f, 0.0f),
+        roadColEdge = floatArrayOf(0.76f, 0.66f, 0.50f, 0.14f),
+        cliffColLow = floatArrayOf(0.62f, 0.52f, 0.40f, 0.90f),
+        cliffColHigh = floatArrayOf(0.54f, 0.44f, 0.32f, 1.0f),
+        rockTintLow = floatArrayOf(0.74f, 0.66f, 0.54f),
+        rockTintHigh = floatArrayOf(0.94f, 0.88f, 0.76f),
+        skyHorizon = floatArrayOf(1.06f, 0.76f, 0.52f),
+        skyMid = floatArrayOf(0.46f, 0.66f, 0.88f),
+        skyZenith = floatArrayOf(0.08f, 0.28f, 0.66f),
+        fogColor = floatArrayOf(0.66f, 0.72f, 0.78f),
+        fogSunColor = floatArrayOf(1.28f, 0.98f, 0.66f),
+        waterTint = floatArrayOf(0.04f, 0.24f, 0.34f),
+        dustColor = floatArrayOf(0.88f, 0.80f, 0.64f),
+        ledgeDustColor = floatArrayOf(0.46f, 0.52f, 0.28f)
+    );
+
+    fun next(): TrackType {
+        val vals = values()
+        return vals[(ordinal + 1) % vals.size]
+    }
+
+    fun prev(): TrackType {
+        val vals = values()
+        return vals[(ordinal - 1 + vals.size) % vals.size]
+    }
+}
 
 data class TrackSample(
     val s: Float,
@@ -21,13 +178,13 @@ data class TrackSample(
 )
 
 /**
- * Closed-loop desert canyon circuit with undulating hills, sweeping turns,
- * canyon rock walls, and a shallow oasis river crossing with water caustics.
+ * Closed-loop procedural 3D circuit supporting 5 rich biomes:
+ *  CANYON, MOUNTAINS (Atlas), DESERT (Sahara dunes), OFFROAD (muddy trail), COASTAL (cliffs & ocean).
  */
-class DesertTrack(val segmentCount: Int = 360) {
+class DesertTrack(val type: TrackType = TrackType.CANYON, val segmentCount: Int = 360) {
     val samples = ArrayList<TrackSample>(segmentCount)
     val totalLength: Float
-    val halfWidthBase = 11.5f
+    val halfWidthBase: Float = type.halfWidthBase
 
     init {
         val rawPoints = ArrayList<Vec3>(segmentCount)
@@ -38,33 +195,68 @@ class DesertTrack(val segmentCount: Int = 360) {
             val t = i.toFloat() / segmentCount.toFloat()
             val angle = t * (2.0 * PI).toFloat()
 
-            // Large sweeping figure-like oval desert canyon loop (~1650m total)
-            val rx = 240f + 58f * sin(angle * 2f) + 26f * cos(angle * 3f + 0.6f)
-            val rz = 320f + 46f * cos(angle * 2f - 0.3f) + 32f * sin(angle * 4f)
-            val x = rx * sin(angle)
-            val z = rz * cos(angle)
+            val rx: Float
+            val rz: Float
+            var y: Float
+            var waterMask: Float
+            val fogMask: Float
 
-            // Undulating canyon floor elevation with gentle dips for the water crossing
-            var y = 6.5f * sin(angle * 3f + 0.2f) + 4.2f * cos(angle * 5f - 0.5f) + 2.5f * sin(angle * 7f)
-
-            // Oasis water crossing zone around t in [0.34, 0.48]
-            val waterCenter = 0.41f
-            val waterDist = kotlin.math.abs(t - waterCenter)
-            val waterMask = 1f - MathUtil.smoothstep(0.038f, 0.068f, waterDist)
-            if (waterMask > 0f) {
-                y = MathUtil.lerp(y, -3.2f, waterMask)
+            when (type) {
+                TrackType.CANYON -> {
+                    rx = 240f + 58f * sin(angle * 2f) + 26f * cos(angle * 3f + 0.6f)
+                    rz = 320f + 46f * cos(angle * 2f - 0.3f) + 32f * sin(angle * 4f)
+                    y = 6.5f * sin(angle * 3f + 0.2f) + 4.2f * cos(angle * 5f - 0.5f) + 2.5f * sin(angle * 7f)
+                    waterMask = 1f - MathUtil.smoothstep(0.038f, 0.068f, abs(t - 0.41f))
+                    if (waterMask > 0f) y = MathUtil.lerp(y, -3.2f, waterMask)
+                    fogMask = 1f - MathUtil.smoothstep(0.06f, 0.13f, abs(t - 0.16f))
+                }
+                TrackType.MOUNTAINS -> {
+                    // Dramatic twisting alpine switchbacks & big climbs
+                    rx = 250f + 82f * sin(angle * 3f + 0.4f) + 34f * cos(angle * 5f)
+                    rz = 300f + 72f * cos(angle * 2f) + 42f * sin(angle * 4f - 0.5f)
+                    y = 18.0f * sin(angle * 2f) + 9.5f * cos(angle * 4f + 0.3f) + 4.0f * sin(angle * 7f)
+                    waterMask = 1f - MathUtil.smoothstep(0.032f, 0.056f, abs(t - 0.52f))
+                    if (waterMask > 0f) y = MathUtil.lerp(y, -3.15f, waterMask)
+                    fogMask = 0.25f + 0.75f * (1f - MathUtil.smoothstep(0.08f, 0.16f, abs(t - 0.25f)))
+                }
+                TrackType.DESERT -> {
+                    // Huge flowing Sahara sand dune loop
+                    rx = 290f + 44f * sin(angle * 2f - 0.4f) + 22f * cos(angle * 3f)
+                    rz = 340f + 50f * cos(angle * 2f) + 28f * sin(angle * 3f + 0.9f)
+                    y = 10.5f * sin(angle * 4f) + 6.0f * cos(angle * 6f + 0.5f) + 3.0f * sin(angle * 10f)
+                    waterMask = 1f - MathUtil.smoothstep(0.025f, 0.048f, abs(t - 0.64f))
+                    if (waterMask > 0f) y = MathUtil.lerp(y, -3.18f, waterMask)
+                    fogMask = 0.45f + 0.55f * (0.5f + 0.5f * sin(angle * 2f))
+                }
+                TrackType.OFFROAD -> {
+                    // Tight technical winding muddy rally trail with 3 deep water/mud crossings!
+                    rx = 210f + 62f * sin(angle * 3f) + 36f * cos(angle * 5f + 0.7f)
+                    rz = 270f + 54f * cos(angle * 3f - 0.4f) + 28f * sin(angle * 6f)
+                    y = 7.0f * sin(angle * 4f + 0.3f) + 4.8f * cos(angle * 7f) + 2.4f * sin(angle * 11f)
+                    val w1 = 1f - MathUtil.smoothstep(0.028f, 0.050f, abs(t - 0.22f))
+                    val w2 = 1f - MathUtil.smoothstep(0.030f, 0.052f, abs(t - 0.54f))
+                    val w3 = 1f - MathUtil.smoothstep(0.026f, 0.046f, abs(t - 0.80f))
+                    waterMask = maxOf(w1, w2, w3)
+                    if (waterMask > 0f) y = MathUtil.lerp(y, -3.22f, waterMask)
+                    fogMask = 0.35f + 0.45f * waterMask
+                }
+                TrackType.COASTAL -> {
+                    // Sweeping coastal cliff road right above the shimmering turquoise sea
+                    rx = 260f + 48f * sin(angle * 2f + 0.2f) + 24f * cos(angle * 3f)
+                    rz = 310f + 42f * cos(angle * 2f - 0.5f) + 18f * sin(angle * 4f)
+                    y = 2.8f + 3.2f * sin(angle * 3f) + 1.8f * cos(angle * 5f)
+                    // Gentle beach splash stretch where waves wash onto the road!
+                    waterMask = 1f - MathUtil.smoothstep(0.045f, 0.085f, abs(t - 0.36f))
+                    if (waterMask > 0f) y = MathUtil.lerp(y, -3.1f, waterMask)
+                    fogMask = 0.15f + 0.35f * (0.5f + 0.5f * cos(angle * 2f))
+                }
             }
+
+            rawPoints.add(Vec3(rx * sin(angle), y, rz * cos(angle)))
             rawWater[i] = waterMask
-
-            // Extra volumetric dust fog zone in the sun-drenched canyon gorge around t in [0.06, 0.26]
-            val fogCenter = 0.16f
-            val fogDist = kotlin.math.abs(t - fogCenter)
-            rawFog[i] = 1f - MathUtil.smoothstep(0.06f, 0.13f, fogDist)
-
-            rawPoints.add(Vec3(x, y, z))
+            rawFog[i] = fogMask
         }
 
-        // Compute arc lengths and smooth frames
         var accumS = 0f
         for (i in 0 until segmentCount) {
             val prev = rawPoints[(i - 1 + segmentCount) % segmentCount]
@@ -78,9 +270,12 @@ class DesertTrack(val segmentCount: Int = 360) {
             val up = right.cross(forward).normalized()
             val yaw = atan2(forward.x, forward.z)
 
-            // Slight width variation so canyon feels organic
-            val wVar = 1.6f * sin(i * 0.09f) + 0.8f * cos(i * 0.21f)
-            val hw = halfWidthBase + wVar + rawWater[i] * 3.0f
+            val wVar = when (type) {
+                TrackType.DESERT -> 2.8f * sin(i * 0.07f) + 1.2f * cos(i * 0.17f)
+                TrackType.OFFROAD -> 1.1f * sin(i * 0.12f) + 0.6f * cos(i * 0.27f)
+                else -> 1.6f * sin(i * 0.09f) + 0.8f * cos(i * 0.21f)
+            }
+            val hw = halfWidthBase + wVar + rawWater[i] * 2.8f
 
             samples.add(
                 TrackSample(
@@ -152,23 +347,38 @@ class DesertTrack(val segmentCount: Int = 360) {
      */
     fun getGroundHeight(s: Float, lateral: Float): Float {
         val sample = sampleAtS(s)
-        val absLat = kotlin.math.abs(lateral)
+        val absLat = abs(lateral)
         val roadFlat = MathUtil.smoothstep(sample.halfWidth * 0.72f, sample.halfWidth + 4.0f, absLat)
-        val bump = (MathUtil.valueNoise(s * 0.08f, lateral * 0.14f) - 0.5f) * 0.35f * (1f - roadFlat * 0.5f)
-        val shoulderRise = MathUtil.smoothstep(sample.halfWidth, sample.halfWidth + 8f, absLat) * 3.8f
-        val bank = sqrt(kotlin.math.max(0f, absLat - sample.halfWidth - 2f)) * 0.65f * roadFlat
-        return sample.center.y + bump + shoulderRise + bank
+        val bumpAmp = when (type) {
+            TrackType.OFFROAD -> 0.88f
+            TrackType.MOUNTAINS -> 0.48f
+            TrackType.DESERT -> 0.42f
+            else -> 0.35f
+        }
+        val bump = (MathUtil.valueNoise(s * 0.09f, lateral * 0.16f) - 0.5f) * bumpAmp * (1f - roadFlat * 0.45f)
+        val washboard = if (type == TrackType.OFFROAD) sin(s * 0.9f) * 0.12f * (1f - roadFlat) else 0f
+        val shoulderRise = when (type) {
+            TrackType.DESERT -> MathUtil.smoothstep(sample.halfWidth, sample.halfWidth + 14f, absLat) * 2.2f
+            TrackType.COASTAL -> if (lateral > 0f) -MathUtil.smoothstep(sample.halfWidth * 0.85f, sample.halfWidth + 12f, lateral) * 2.8f
+                else MathUtil.smoothstep(sample.halfWidth, sample.halfWidth + 8f, absLat) * 4.4f
+            else -> MathUtil.smoothstep(sample.halfWidth, sample.halfWidth + 8f, absLat) * 3.8f
+        }
+        val bank = if (type == TrackType.COASTAL && lateral > 0f) 0f
+            else sqrt(kotlin.math.max(0f, absLat - sample.halfWidth - 2f)) * 0.65f * roadFlat
+        return sample.center.y + bump + washboard + shoulderRise + bank
     }
 
-    fun getWaterSurfaceY(): Float = -2.72f
+    fun getWaterSurfaceY(): Float = when (type) {
+        TrackType.COASTAL -> -2.55f
+        else -> -2.72f
+    }
 
     fun getWorldPosition(s: Float, lateral: Float): Vec3 {
         val sample = sampleAtS(s)
-        val p = Vec3(
+        return Vec3(
             sample.center.x + sample.right.x * lateral,
             getGroundHeight(s, lateral),
             sample.center.z + sample.right.z * lateral
         )
-        return p
     }
 }

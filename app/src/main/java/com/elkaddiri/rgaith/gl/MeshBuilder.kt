@@ -2,6 +2,7 @@ package com.elkaddiri.rgaith.gl
 
 import android.opengl.GLES30
 import com.elkaddiri.rgaith.game.DesertTrack
+import com.elkaddiri.rgaith.game.TrackType
 import com.elkaddiri.rgaith.math.MathUtil
 import com.elkaddiri.rgaith.math.Vec3
 import java.nio.ByteBuffer
@@ -339,10 +340,10 @@ object MeshBuilder {
             out.addPosNormUvCol(pA1.x, pA1.y, pA1.z, n2.x, n2.y, n2.z, uvA1.first, uvA1.second, colA[0], colA[1], colA[2], colA[3])
         }
 
-        val roadColCenter = floatArrayOf(0.92f, 0.72f, 0.56f, 0.0f)
-        val roadColEdge = floatArrayOf(0.84f, 0.56f, 0.36f, 0.12f)
-        val cliffColLow = floatArrayOf(0.75f, 0.38f, 0.22f, 0.90f)
-        val cliffColHigh = floatArrayOf(0.68f, 0.30f, 0.18f, 1.0f)
+        val roadColCenter = track.type.roadColCenter
+        val roadColEdge = track.type.roadColEdge
+        val cliffColLow = track.type.cliffColLow
+        val cliffColHigh = track.type.cliffColHigh
 
         for (i in 0 until segs) {
             val s0 = track.sampleAtIndex(i)
@@ -350,7 +351,7 @@ object MeshBuilder {
             val v0 = i * 0.72f
             val v1 = (i + 1) * 0.72f
 
-            // High-res desert playa road strip
+            // High-res track road strip
             for (k in 0 until latFracs.size - 1) {
                 val fA = latFracs[k]; val fB = latFracs[k + 1]
                 val l0A = fA * s0.halfWidth; val l0B = fB * s0.halfWidth
@@ -369,7 +370,7 @@ object MeshBuilder {
                 )
             }
 
-            // Sculpted layered sandstone canyon walls & talus slopes
+            // Sculpted biome terrain flanks: canyon walls / Atlas snow peaks / Sahara dunes / mud hills / coastal cliffs & beach
             for (side in intArrayOf(-1, 1)) {
                 for (k in 0 until rockOutOffsets.size - 1) {
                     val oA = rockOutOffsets[k]; val oB = rockOutOffsets[k + 1]
@@ -382,12 +383,66 @@ object MeshBuilder {
                         val ridge = MathUtil.ridgedNoise(sVal * 0.030f + side * 7.3f, ring * 1.45f, 4)
                         val mesa = MathUtil.fbm(sVal * 0.014f, side * 3.1f + ring * 0.6f, 4)
                         val step = (kotlin.math.floor((ridge * 3.8f)) / 3.8f) * 0.35f + ridge * 0.65f
-                        return base + when (ring) {
-                            1 -> 1.6f + step * 4.5f
-                            2 -> 9.0f + step * 15.0f + mesa * 6.5f
-                            3 -> 19.0f + step * 25.0f + mesa * 11.0f
-                            4 -> 24.0f + step * 28.0f + mesa * 14.0f
-                            else -> 14.0f + ridge * 16.0f
+                        return when (track.type) {
+                            TrackType.DESERT -> {
+                                // Smooth sweeping golden Sahara erg dunes
+                                val dune = sin(sVal * 0.025f + side * 1.2f) * 0.5f + 0.5f
+                                base + when (ring) {
+                                    1 -> 0.8f + mesa * 3.2f
+                                    2 -> 3.0f + dune * 9.0f + mesa * 5.0f
+                                    3 -> 6.5f + dune * 16.0f + mesa * 8.0f
+                                    4 -> 8.5f + dune * 20.0f
+                                    else -> 5.0f + mesa * 12.0f
+                                }
+                            }
+                            TrackType.MOUNTAINS -> {
+                                // Towering craggy alpine Atlas peaks (high enough for snow caps!)
+                                base + when (ring) {
+                                    1 -> 3.0f + ridge * 7.5f
+                                    2 -> 13.0f + ridge * 22.0f + mesa * 8.0f
+                                    3 -> 24.0f + ridge * 34.0f + mesa * 14.0f
+                                    4 -> 32.0f + ridge * 38.0f + mesa * 18.0f
+                                    else -> 18.0f + ridge * 24.0f
+                                }
+                            }
+                            TrackType.OFFROAD -> {
+                                // Rolling rugged dirt/moss hills & rocky banks
+                                base + when (ring) {
+                                    1 -> 1.4f + ridge * 3.5f
+                                    2 -> 4.8f + mesa * 9.5f + ridge * 4.5f
+                                    3 -> 9.0f + mesa * 15.0f
+                                    4 -> 12.0f + mesa * 18.0f
+                                    else -> 6.5f + mesa * 10.0f
+                                }
+                            }
+                            TrackType.COASTAL -> {
+                                // Dramatic sea cliffs on left (-1), flat sandy beach sloping under the turquoise ocean on right (+1)!
+                                if (side > 0) {
+                                    when (ring) {
+                                        1 -> base - 0.8f
+                                        2 -> -3.8f
+                                        3 -> -6.0f
+                                        else -> -7.5f
+                                    }
+                                } else {
+                                    base + when (ring) {
+                                        1 -> 2.4f + step * 5.5f
+                                        2 -> 10.0f + step * 16.0f + mesa * 6.0f
+                                        3 -> 20.0f + step * 26.0f + mesa * 10.0f
+                                        4 -> 22.0f + step * 24.0f
+                                        else -> 14.0f + ridge * 14.0f
+                                    }
+                                }
+                            }
+                            TrackType.CANYON -> {
+                                base + when (ring) {
+                                    1 -> 1.6f + step * 4.5f
+                                    2 -> 9.0f + step * 15.0f + mesa * 6.5f
+                                    3 -> 19.0f + step * 25.0f + mesa * 11.0f
+                                    4 -> 24.0f + step * 28.0f + mesa * 14.0f
+                                    else -> 14.0f + ridge * 16.0f
+                                }
+                            }
                         }
                     }
 
@@ -396,8 +451,8 @@ object MeshBuilder {
                     val pA1 = Vec3(s1.center.x + s1.right.x * l1A, cliffH(s1.s, l1A, k), s1.center.z + s1.right.z * l1A)
                     val pB1 = Vec3(s1.center.x + s1.right.x * l1B, cliffH(s1.s, l1B, k + 1), s1.center.z + s1.right.z * l1B)
 
-                    val cA = if (k == 0) roadColEdge else if (k == 1) cliffColLow else cliffColHigh
-                    val cB = cliffColHigh
+                    val cA = if (track.type == TrackType.COASTAL && side > 0) roadColEdge else if (k == 0) roadColEdge else if (k == 1) cliffColLow else cliffColHigh
+                    val cB = if (track.type == TrackType.COASTAL && side > 0) roadColEdge else cliffColHigh
                     if (side > 0) {
                         pushTerrainQuad(pA0, pA1, pB0, pB1, k * 0.6f to v0, k * 0.6f to v1, (k + 1) * 0.6f to v0, (k + 1) * 0.6f to v1, cA, cB)
                     } else {
@@ -407,26 +462,36 @@ object MeshBuilder {
             }
         }
 
-        // Distant Monument Valley mesas & desert peaks surrounding the whole horizon
-        val mesaRng = Random(1337)
-        for (m in 0 until 22) {
-            val ang = (m / 22f) * 2f * PI.toFloat() + mesaRng.nextFloat() * 0.14f
-            val dist = 510f + mesaRng.nextFloat() * 210f
+        // Distant horizon formations (mesas, snow peaks, giant dunes)
+        val mesaRng = Random(1337 + track.type.ordinal * 91)
+        val farCount = if (track.type == TrackType.COASTAL) 12 else 22
+        for (m in 0 until farCount) {
+            val ang = if (track.type == TrackType.COASTAL) {
+                (m.toFloat() / farCount) * PI.toFloat() + PI.toFloat() * 0.5f
+            } else {
+                (m / farCount.toFloat()) * 2f * PI.toFloat() + mesaRng.nextFloat() * 0.14f
+            }
+            val dist = 500f + mesaRng.nextFloat() * 220f
             val mx = cos(ang) * dist
             val mz = sin(ang) * dist
-            val mRad = 36f + mesaRng.nextFloat() * 58f
-            val mH = 42f + mesaRng.nextFloat() * 64f
+            val mRad = 36f + mesaRng.nextFloat() * 62f
+            val mH = when (track.type) {
+                TrackType.MOUNTAINS -> 68f + mesaRng.nextFloat() * 88f
+                TrackType.DESERT -> 26f + mesaRng.nextFloat() * 34f
+                TrackType.OFFROAD -> 34f + mesaRng.nextFloat() * 44f
+                else -> 42f + mesaRng.nextFloat() * 64f
+            }
             addMesa(out, mx, -18f, mz, mRad, mH, mesaRng)
         }
 
-        // Scatter desert boulders, sunken oasis river rocks, scrub bushes & track guide stakes
-        val rng = Random(4209)
+        // Biome-specific roadside props: boulders, river rocks, pine trees, oasis palms, scrub & markers
+        val rng = Random(4209 + track.type.ordinal * 77)
         for (i in 0 until segs step 3) {
             val s = track.sampleAtIndex(i)
             val isWater = s.waterDepth > 0.05f
-            val count = if (isWater) 3 else 2
-            for (b in 0 until count) {
-                val side = if (rng.nextBoolean()) 1f else -1f
+            val boulderCount = if (isWater) 3 else if (track.type == TrackType.DESERT) 1 else 2
+            for (b in 0 until boulderCount) {
+                val side = if (track.type == TrackType.COASTAL && !isWater) -1f else if (rng.nextBoolean()) 1f else -1f
                 val lat = if (isWater) {
                     (rng.nextFloat() * 1.72f - 0.86f) * s.halfWidth
                 } else {
@@ -439,9 +504,32 @@ object MeshBuilder {
                 addBoulder(out, cx, cy, cz, r, rng)
             }
 
-            // Desert dry scrub tufts along dusty shoulders
+            // Atlas Mountains & Off-Road: 3D Pine / Cedar trees along shoulders!
+            if (!isWater && (track.type == TrackType.MOUNTAINS || track.type == TrackType.OFFROAD) && i % 6 == 0) {
+                for (side in intArrayOf(-1, 1)) {
+                    val lat = side * (s.halfWidth + 1.8f + rng.nextFloat() * 6.5f)
+                    val tx = s.center.x + s.right.x * lat
+                    val ty = track.getGroundHeight(s.s, lat)
+                    val tz = s.center.z + s.right.z * lat
+                    addPineTree(out, tx, ty, tz, 2.8f + rng.nextFloat() * 3.0f, track.type == TrackType.MOUNTAINS, rng)
+                }
+            }
+
+            // Sahara Desert & Coastal: Oasis Palm Trees!
+            if ((track.type == TrackType.DESERT && (isWater || i % 24 == 0)) ||
+                (track.type == TrackType.COASTAL && i % 18 == 0)) {
+                val side = if (track.type == TrackType.COASTAL) -1 else if (rng.nextBoolean()) 1 else -1
+                val lat = side * (s.halfWidth + 2.2f + rng.nextFloat() * 3.8f)
+                val px = s.center.x + s.right.x * lat
+                val py = track.getGroundHeight(s.s, lat)
+                val pz = s.center.z + s.right.z * lat
+                addPalmTree(out, px, py, pz, 4.6f + rng.nextFloat() * 2.2f, rng)
+            }
+
+            // Dry scrub tufts along dusty shoulders
             if (!isWater && i % 6 == 0) {
                 for (side in intArrayOf(-1, 1)) {
+                    if (track.type == TrackType.COASTAL && side > 0) continue
                     val lat = side * (s.halfWidth + 0.5f + rng.nextFloat() * 2.2f)
                     val bx = s.center.x + s.right.x * lat
                     val by = track.getGroundHeight(s.s, lat)
@@ -450,7 +538,7 @@ object MeshBuilder {
                 }
             }
 
-            // Weathered wooden course stakes with red desert marker strips on curves
+            // Weathered wooden course stakes with red desert marker strips
             if (i % 15 == 0) {
                 for (side in intArrayOf(-1, 1)) {
                     val lat = side * (s.halfWidth - 0.45f)
@@ -467,6 +555,63 @@ object MeshBuilder {
         addStartFinishArch(out, track)
 
         return uploadInterleaved(out.toArray(), 12, listOf(3, 3, 2, 4))
+    }
+
+    private fun addPineTree(out: FloatList, cx: Float, cy: Float, cz: Float, height: Float, snowy: Boolean, rng: Random) {
+        // Trunk
+        addTerrainPropBox(out, cx, cy + height * 0.18f, cz, 0.34f, height * 0.38f, 0.34f, 0.26f, 0.16f, 0.09f)
+        // 3 stacked tapered evergreen needle tiers
+        val gR = 0.12f + rng.nextFloat() * 0.06f
+        val gG = 0.26f + rng.nextFloat() * 0.10f
+        val gB = 0.13f + rng.nextFloat() * 0.05f
+        for (tier in 0..2) {
+            val baseY = cy + height * (0.28f + tier * 0.22f)
+            val tierH = height * (0.38f - tier * 0.07f)
+            val rad = height * (0.28f - tier * 0.06f)
+            val tip = Vec3(cx, baseY + tierH, cz)
+            val r = if (snowy && tier == 2) 0.78f else gR
+            val g = if (snowy && tier == 2) 0.84f else gG
+            val b = if (snowy && tier == 2) 0.90f else gB
+            val sides = 5
+            for (i in 0 until sides) {
+                val a0 = (i / sides.toFloat()) * 2f * PI.toFloat()
+                val a1 = ((i + 1) / sides.toFloat()) * 2f * PI.toFloat()
+                val p0 = Vec3(cx + cos(a0) * rad, baseY, cz + sin(a0) * rad)
+                val p1 = Vec3(cx + cos(a1) * rad, baseY, cz + sin(a1) * rad)
+                val n = p1.sub(p0).cross(tip.sub(p0)).normalized()
+                out.addPosNormUvCol(p0.x, p0.y, p0.z, n.x, n.y, n.z, 0f, 0f, r, g, b, -1.0f)
+                out.addPosNormUvCol(p1.x, p1.y, p1.z, n.x, n.y, n.z, 0f, 0f, r, g, b, -1.0f)
+                out.addPosNormUvCol(tip.x, tip.y, tip.z, n.x, n.y, n.z, 0f, 0f, r * 1.15f, g * 1.15f, b * 1.15f, -1.0f)
+            }
+        }
+    }
+
+    private fun addPalmTree(out: FloatList, cx: Float, cy: Float, cz: Float, height: Float, rng: Random) {
+        val leanX = (rng.nextFloat() - 0.5f) * 1.1f
+        val leanZ = (rng.nextFloat() - 0.5f) * 1.1f
+        val segs = 4
+        var prevX = cx; var prevY = cy; var prevZ = cz
+        for (i in 1..segs) {
+            val t = i.toFloat() / segs
+            val nx = cx + leanX * t * t
+            val ny = cy + height * t
+            val nz = cz + leanZ * t * t
+            addTerrainPropBox(out, (prevX + nx) * 0.5f, (prevY + ny) * 0.5f, (prevZ + nz) * 0.5f, 0.30f, (ny - prevY) + 0.1f, 0.30f, 0.44f, 0.29f, 0.16f)
+            prevX = nx; prevY = ny; prevZ = nz
+        }
+        // Radiating palm fronds
+        val fronds = 6
+        for (f in 0 until fronds) {
+            val ang = (f / fronds.toFloat()) * 2f * PI.toFloat() + rng.nextFloat() * 0.25f
+            val len = 2.0f + rng.nextFloat() * 0.9f
+            val base0 = Vec3(prevX - sin(ang) * 0.22f, prevY, prevZ + cos(ang) * 0.22f)
+            val base1 = Vec3(prevX + sin(ang) * 0.22f, prevY, prevZ - cos(ang) * 0.22f)
+            val tip = Vec3(prevX + cos(ang) * len, prevY - 0.45f, prevZ + sin(ang) * len)
+            val n = base1.sub(base0).cross(tip.sub(base0)).normalized()
+            out.addPosNormUvCol(base0.x, base0.y, base0.z, n.x, n.y, n.z, 0f, 0f, 0.22f, 0.42f, 0.16f, -1.0f)
+            out.addPosNormUvCol(base1.x, base1.y, base1.z, n.x, n.y, n.z, 0f, 0f, 0.22f, 0.42f, 0.16f, -1.0f)
+            out.addPosNormUvCol(tip.x, tip.y, tip.z, n.x, n.y, n.z, 0f, 0f, 0.28f, 0.48f, 0.18f, -1.0f)
+        }
     }
 
     private fun addTerrainPropBox(
@@ -604,21 +749,24 @@ object MeshBuilder {
      * Oasis shallow water surface spanning the dipped canyon river crossing.
      */
     fun buildWaterSurface(track: DesertTrack): GpuMesh {
-        val out = FloatList(12000)
+        val out = FloatList(18000)
         val wy = track.getWaterSurfaceY()
         val segs = track.segmentCount
         val crossCols = 6
         for (i in 0 until segs) {
             val s0 = track.sampleAtIndex(i)
             val s1 = track.sampleAtIndex(i + 1)
-            if (s0.waterDepth <= 0.01f && s1.waterDepth <= 0.01f) continue
-            val w0 = s0.halfWidth + 5.5f
-            val w1 = s1.halfWidth + 5.5f
+            val isCoastal = (track.type == TrackType.COASTAL)
+            if (!isCoastal && s0.waterDepth <= 0.01f && s1.waterDepth <= 0.01f) continue
+            val w0Left = -(s0.halfWidth + 5.5f)
+            val w0Right = if (isCoastal) (s0.halfWidth + 240f) else (s0.halfWidth + 5.5f)
+            val w1Left = -(s1.halfWidth + 5.5f)
+            val w1Right = if (isCoastal) (s1.halfWidth + 240f) else (s1.halfWidth + 5.5f)
             val v0 = i * 0.5f; val v1 = (i + 1) * 0.5f
             for (c in 0 until crossCols) {
                 val u0 = c.toFloat() / crossCols; val u1 = (c + 1).toFloat() / crossCols
-                val l0a = (u0 * 2f - 1f) * w0; val l0b = (u1 * 2f - 1f) * w0
-                val l1a = (u0 * 2f - 1f) * w1; val l1b = (u1 * 2f - 1f) * w1
+                val l0a = MathUtil.lerp(w0Left, w0Right, u0); val l0b = MathUtil.lerp(w0Left, w0Right, u1)
+                val l1a = MathUtil.lerp(w1Left, w1Right, u0); val l1b = MathUtil.lerp(w1Left, w1Right, u1)
                 out.add(s0.center.x + s0.right.x * l0a); out.add(wy); out.add(s0.center.z + s0.right.z * l0a); out.add(u0); out.add(v0)
                 out.add(s0.center.x + s0.right.x * l0b); out.add(wy); out.add(s0.center.z + s0.right.z * l0b); out.add(u1); out.add(v0)
                 out.add(s1.center.x + s1.right.x * l1a); out.add(wy); out.add(s1.center.z + s1.right.z * l1a); out.add(u0); out.add(v1)
