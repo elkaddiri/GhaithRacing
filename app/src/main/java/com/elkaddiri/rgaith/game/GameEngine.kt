@@ -14,7 +14,7 @@ enum class RaceState {
 class CarEntity(
     val id: Int,
     val isPlayer: Boolean,
-    val archetype: Int, // -1 = player teal buggy, 0 = armored SUV, 1 = muscle coupe, 2 = rusty buggy
+    val archetype: Int, // -1 = player Land Rover Defender 110, 0..5 = rival desert archetypes
     val hasFlag: Boolean,
     val flagColor: FloatArray,
     var s: Float,
@@ -90,7 +90,7 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
         private set
     var raceTime: Float = 0f
         private set
-    var bestTime: Float = 0f
+    @Volatile var bestTime: Float = 0f
     var countdownTimer: Float = 0f
         private set
 
@@ -244,10 +244,28 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
         if (track.type == newType) return
         track = DesertTrack(newType)
         currentFogBoost = newType.baseFogBoost
+        raceOvertakes = 0
+        lastTrackedRank = 7
+        raceWaterCrossings = 0
+        wasInWater = false
+        raceBoostSec = 0f
+        raceMaxMph = 0
+        peakSpeedReported = 0
+        raceGemsCollected = 0
+        raceGemCoins = 0
         player.s = 16f
         player.lateral = 0f
         player.lap = 1
         player.speed = 28f
+        player.steerAngle = 0f
+        player.lateralVel = 0f
+        player.headingOffset = 0f
+        player.roll = 0f
+        player.pitch = 0f
+        player.wetness = 0f
+        player.inWater = false
+        player.finished = false
+        player.finishTime = 0f
         val startS = floatArrayOf(56f, 48f, 42f, 36f, 30f, 24f, 14f, 11f, 4f, 2f, -4f)
         val startL = floatArrayOf(-3.6f, 3.4f, -0.4f, 5.2f, -4.4f, 2.8f, -5.0f, 4.8f, -3.0f, 3.2f, -0.6f)
         for (i in 1 until cars.size) {
@@ -258,6 +276,14 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
             c.aiTargetLat = startL[i - 1]
             c.lap = if (startS[i - 1] < 0f) 0 else 1
             c.speed = 28f
+            c.steerAngle = 0f
+            c.headingOffset = 0f
+            c.roll = 0f
+            c.pitch = 0f
+            c.wetness = 0f
+            c.inWater = false
+            c.finished = false
+            c.finishTime = 0f
         }
         syncAllCarTransforms()
         spawnGems()
@@ -513,11 +539,11 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
                     val limB = track.sampleAtS(b.s).halfWidth - 1.4f
                     a.lateral = MathUtil.clamp(a.lateral + pushLat, -limA, limA)
                     b.lateral = MathUtil.clamp(b.lateral - pushLat, -limB, limB)
-                    // Gentle longitudinal nudge if cars overlap straight nose-to-tail
+                    // Gentle longitudinal nudge if cars overlap straight nose-to-tail (clamped so s=0 never false-wraps a lap!)
                     if (abs(dl) < 1.2f) {
                         val pushS = (minLen - abs(ds)) * 0.14f * (if (ds >= 0f) 1f else -1f)
-                        a.s = (a.s + pushS + track.totalLength) % track.totalLength
-                        b.s = (b.s - pushS + track.totalLength) % track.totalLength
+                        a.s = (a.s + pushS).coerceIn(0f, track.totalLength - 0.01f)
+                        b.s = (b.s - pushS).coerceIn(0f, track.totalLength - 0.01f)
                     }
                     if (a.isPlayer) {
                         a.speed *= 0.97f

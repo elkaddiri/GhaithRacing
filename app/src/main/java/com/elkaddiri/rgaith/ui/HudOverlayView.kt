@@ -51,7 +51,7 @@ class HudOverlayView(context: Context) : View(context) {
     var onBoostChanged: ((Boolean) -> Unit)? = null
     var onBrakeChanged: ((Boolean) -> Unit)? = null
 
-    private var snap = HudSnapshot(
+    @Volatile private var snap = HudSnapshot(
         state = RaceState.TITLE, rank = 7, totalCars = 12, speedMph = 0,
         lap = 1, totalLaps = 3, nitro = 1f, isBoosting = false,
         countdownValue = 0, raceTimeSec = 0f, bestTimeSec = 0f,
@@ -112,6 +112,7 @@ class HudOverlayView(context: Context) : View(context) {
     private val rewardsNextRect = RectF()
     private val finishRewardsBtnRect = RectF()
     private val finishTitleBtnRect = RectF()
+    private val pauseTitleBtnRect = RectF()
     private val trackBarRect = RectF()
     private val trackPrevRect = RectF()
     private val trackNextRect = RectF()
@@ -154,6 +155,25 @@ class HudOverlayView(context: Context) : View(context) {
     private var activeBrake = false
 
     fun isUsingSteeringWheel(): Boolean = useSteeringWheel
+
+    fun getCurrentState(): RaceState = snap.state
+
+    /**
+     * Dismiss open modals when user presses Android Back. Returns true if consumed.
+     */
+    fun handleBackPressed(): Boolean {
+        if (showRewardsModal) {
+            showRewardsModal = false
+            invalidate()
+            return true
+        }
+        if (showCredits) {
+            showCredits = false
+            invalidate()
+            return true
+        }
+        return false
+    }
 
     fun setTrackTypeImmediate(trackType: TrackType) {
         snap = snap.copy(trackType = trackType)
@@ -208,14 +228,22 @@ class HudOverlayView(context: Context) : View(context) {
         val dt = if (lastDrawMs == 0L) 0.016f else ((nowMs - lastDrawMs) / 1000f).coerceIn(0.001f, 0.05f)
         lastDrawMs = nowMs
 
-        // Smooth self-centering spring return for the steering wheel when released
+        // Smooth self-centering spring return for the steering wheel & clean release of stuck inputs
         if (snap.state != RaceState.RACING) {
-            if (wheelPointerId != -1 || abs(activeSteer) > 0f) {
+            if (wheelPointerId != -1 || abs(activeSteer) > 0f || activeBoost || activeBrake) {
                 wheelPointerId = -1
                 wheelAngleRad = 0f
                 if (activeSteer != 0f) {
                     activeSteer = 0f
                     onSteerChanged?.invoke(0f)
+                }
+                if (activeBoost) {
+                    activeBoost = false
+                    onBoostChanged?.invoke(false)
+                }
+                if (activeBrake) {
+                    activeBrake = false
+                    onBrakeChanged?.invoke(false)
                 }
             }
         } else if (wheelPointerId == -1 && abs(wheelAngleRad) > 0.004f) {
@@ -351,7 +379,7 @@ class HudOverlayView(context: Context) : View(context) {
         canvas.drawText("Developed by Mourad El kaddiri · elkaddirimourad@gmail.com", w * 0.5f, h * 0.946f, subPaint)
         subPaint.textSize = 10f * dp
         subPaint.color = Color.argb(180, 255, 224, 178)
-        canvas.drawText("com.elkaddiri.rgaith · v1.0.9", w * 0.5f, h * 0.970f, subPaint)
+        canvas.drawText("com.elkaddiri.rgaith · v1.1.0", w * 0.5f, h * 0.970f, subPaint)
         subPaint.color = Color.argb(235, 255, 224, 178)
 
         // Interactive Track Biome Selector Bar right above RACE button (10 selectable biomes!)
@@ -833,9 +861,21 @@ class HudOverlayView(context: Context) : View(context) {
         val ty = primaryBtnRect.centerY() - (titlePaint.descent() + titlePaint.ascent()) * 0.5f
         canvas.drawText(buttonText, primaryBtnRect.centerX(), ty, titlePaint)
 
+        // Secondary Home button on pause modal so user can return to title screen anytime
+        val hw = 184f * dp
+        val hh = 44f * dp
+        pauseTitleBtnRect.set((w - hw) * 0.5f, primaryBtnRect.bottom + 14f * dp, (w + hw) * 0.5f, primaryBtnRect.bottom + 14f * dp + hh)
+        fillPaint.color = Color.argb(175, 42, 24, 14)
+        canvas.drawRoundRect(pauseTitleBtnRect, 22f * dp, 22f * dp, fillPaint)
+        strokePaint.color = Color.argb(155, 255, 225, 175)
+        canvas.drawRoundRect(pauseTitleBtnRect, 22f * dp, 22f * dp, strokePaint)
+        titlePaint.textSize = 14.5f * dp
+        val hy = pauseTitleBtnRect.centerY() - (titlePaint.descent() + titlePaint.ascent()) * 0.5f
+        canvas.drawText("الرئيسية · HOME", pauseTitleBtnRect.centerX(), hy, titlePaint)
+
         subPaint.textSize = 11.5f * dp
         subPaint.color = Color.argb(200, 255, 224, 178)
-        canvas.drawText("من تطوير مراد الكديري · لفائدة غيث", w * 0.5f, h * 0.68f, subPaint)
+        canvas.drawText("من تطوير مراد الكديري · لفائدة غيث", w * 0.5f, pauseTitleBtnRect.bottom + 34f * dp, subPaint)
         subPaint.color = Color.argb(235, 255, 224, 178)
     }
 
@@ -875,7 +915,7 @@ class HudOverlayView(context: Context) : View(context) {
 
         val cw = minOf(w - 32f * dp, 344f * dp)
         val hasNewAch = (summary?.newlyUnlocked?.isNotEmpty() == true)
-        val ch = (if (hasNewAch) 480f else 434f) * dp
+        val ch = minOf(h - 28f * dp, (if (hasNewAch) 480f else 434f) * dp)
         val left = (w - cw) * 0.5f
         val top = (h - ch) * 0.5f
         tmpRect.set(left, top, left + cw, top + ch)
@@ -1184,6 +1224,8 @@ class HudOverlayView(context: Context) : View(context) {
                         return true
                     }
                     if (primaryBtnRect.contains(x, y)) {
+                        showRewardsModal = false
+                        showCredits = false
                         onStartRace?.invoke()
                         return true
                     }
@@ -1194,6 +1236,8 @@ class HudOverlayView(context: Context) : View(context) {
                         return true
                     }
                     if (primaryBtnRect.contains(x, y)) {
+                        showRewardsModal = false
+                        showCredits = false
                         onStartRace?.invoke()
                         return true
                     }
@@ -1210,6 +1254,10 @@ class HudOverlayView(context: Context) : View(context) {
                 RaceState.PAUSED -> {
                     if (primaryBtnRect.contains(x, y)) {
                         onTogglePause?.invoke()
+                        return true
+                    }
+                    if (pauseTitleBtnRect.contains(x, y)) {
+                        onReturnToTitle?.invoke()
                         return true
                     }
                 }

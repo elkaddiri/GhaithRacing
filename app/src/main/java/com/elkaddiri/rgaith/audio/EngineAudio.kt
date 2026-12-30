@@ -61,40 +61,44 @@ class EngineAudio {
                 sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT
             ).coerceAtLeast(bufSamples * 2)
 
-            val track = AudioTrack.Builder()
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_GAME)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build()
-                )
-                .setAudioFormat(
-                    AudioFormat.Builder()
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setSampleRate(sampleRate)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                        .build()
-                )
-                .setBufferSizeInBytes(minBytes)
-                .setTransferMode(AudioTrack.MODE_STREAM)
-                .build()
-
-            val pcm = ShortArray(bufSamples)
-            val rng = Random(7)
-            var phase = 0.0
-            var boostPhase = 0.0
-            var lastChimeTrigger = chimeTrigger
-            var chimeSamplesLeft = 0
-            var chimeTotalSamples = 1
-            var chimePhase1 = 0.0
-            var chimePhase2 = 0.0
-            var chimeFreq = 880.0
+            var track: AudioTrack? = null
             try {
-                track.play()
+                val builtTrack = AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_GAME)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(sampleRate)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build()
+                    )
+                    .setBufferSizeInBytes(minBytes)
+                    .setTransferMode(AudioTrack.MODE_STREAM)
+                    .build()
+                track = builtTrack
+
+                val pcm = ShortArray(bufSamples)
+                val rng = Random(7)
+                var phase = 0.0
+                var boostPhase = 0.0
+                var lastChimeTrigger = chimeTrigger
+                var chimeSamplesLeft = 0
+                var chimeTotalSamples = 1
+                var chimePhase1 = 0.0
+                var chimePhase2 = 0.0
+                var chimeFreq = 880.0
+
+                builtTrack.play()
                 while (running) {
                     if (muted) {
                         pcm.fill(0)
-                        track.write(pcm, 0, pcm.size)
+                        val wr = builtTrack.write(pcm, 0, pcm.size)
+                        if (wr <= 0) Thread.sleep(20)
                         continue
                     }
                     if (chimeTrigger != lastChimeTrigger) {
@@ -136,13 +140,14 @@ class EngineAudio {
                         }
                         pcm[i] = (sample.coerceIn(-0.9, 0.9) * 32767.0).toInt().toShort()
                     }
-                    track.write(pcm, 0, pcm.size)
+                    val wr = builtTrack.write(pcm, 0, pcm.size)
+                    if (wr <= 0) Thread.sleep(20)
                 }
             } catch (_: Throwable) {
             } finally {
                 try {
-                    track.stop()
-                    track.release()
+                    track?.stop()
+                    track?.release()
                 } catch (_: Throwable) {
                 }
             }

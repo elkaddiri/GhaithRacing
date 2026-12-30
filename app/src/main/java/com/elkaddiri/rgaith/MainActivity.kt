@@ -4,6 +4,7 @@ import android.opengl.GLSurfaceView
 import android.os.Bundle
 import android.view.WindowManager
 import android.widget.FrameLayout
+import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -171,6 +172,27 @@ class MainActivity : AppCompatActivity() {
             )
         }
         setContentView(root)
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (hudView.handleBackPressed()) return
+                when (hudView.getCurrentState()) {
+                    com.elkaddiri.rgaith.game.RaceState.RACING,
+                    com.elkaddiri.rgaith.game.RaceState.COUNTDOWN -> {
+                        glView.queueEvent { engine.togglePause() }
+                    }
+                    com.elkaddiri.rgaith.game.RaceState.PAUSED,
+                    com.elkaddiri.rgaith.game.RaceState.FINISHED -> {
+                        glView.queueEvent { engine.returnToTitle() }
+                        hudView.updateRewards(rewards.getSnapshot())
+                    }
+                    com.elkaddiri.rgaith.game.RaceState.TITLE -> {
+                        isEnabled = false
+                        onBackPressedDispatcher.onBackPressed()
+                    }
+                }
+            }
+        })
     }
 
     override fun onResume() {
@@ -182,6 +204,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
+        engine.inputSteer = 0f
+        engine.inputBoost = false
+        engine.inputBrake = false
         sensors.stop()
         audio.stop()
         glView.onPause()

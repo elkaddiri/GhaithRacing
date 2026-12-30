@@ -4,46 +4,89 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Pole -->
+    <!-- Expedition flagpole & tattered red flag -->
     <path
-        android:fillColor="#3A251B"
-        android:pathData="M34,34h3v36h-3z" />
-    <!-- Tattered red flag -->
+        android:fillColor="#2A2420"
+        android:pathData="M29,22h2.4v30h-2.4z" />
     <path
-        android:fillColor="#D92626"
-        android:pathData="M36,34 L68,31 L62,40 L67,46 L55,48 L60,54 L36,52 Z" />
-    <!-- Hole in flag -->
+        android:fillColor="#E02420"
+        android:pathData="M31.4,22 L59,19.5 L54,26.5 L58,31 L48,32.5 L52,37 L31.4,35.5 Z" />
     <path
         android:fillColor="#F4B95F"
-        android:pathData="M48,40a2.5,2.5 0,1 1,0 5a2.5,2.5 0,1 1,0 -5" />
-    <!-- Wheels -->
+        android:pathData="M42,27a2,2 0,1 1,0 4a2,2 0,1 1,0 -4" />
+
+    <!-- Off-road knobby tires -->
     <path
-        android:fillColor="#1C1C1C"
-        android:pathData="M30,63h9v15h-9z" />
+        android:fillColor="#181A1A"
+        android:pathData="M27,68h10v16h-10z M71,68h10v16h-10z" />
+
+    <!-- Classic Expedition Roof Rack + twin red jerry cans -->
     <path
-        android:fillColor="#1C1C1C"
-        android:pathData="M69,63h9v15h-9z" />
-    <!-- Teal car body -->
+        android:fillColor="#1C1E1E"
+        android:pathData="M33,41h42v3.5h-42z" />
     <path
-        android:fillColor="#268C8A"
-        android:pathData="M36,56 L72,56 L74,73 L34,73 Z" />
-    <!-- Louvered rear window -->
+        android:fillColor="#C6281F"
+        android:pathData="M36,36h8v5h-8z M45.5,36h8v5h-8z" />
     <path
-        android:fillColor="#1E2828"
-        android:pathData="M41,51 L67,51 L70,58 L38,58 Z" />
-    <!-- Bumper -->
+        android:fillColor="#AEB4B2"
+        android:pathData="M56,38.5h15v2.5h-15z" />
+
+    <!-- Iconic Limestone Cream Safari Roof -->
     <path
-        android:fillColor="#BFC4C4"
-        android:pathData="M34,70 L74,70 L74,74 L34,74 Z" />
-    <!-- Taillights -->
+        android:fillColor="#DDD5BE"
+        android:pathData="M33,44 L75,44 L76.5,51 L31.5,51 Z" />
+    <!-- Upper Defender Cabin (Keswick Olive Green) -->
     <path
-        android:fillColor="#E03124"
-        android:pathData="M39,63a3,3 0,1 1,0 6a3,3 0,1 1,0 -6" />
+        android:fillColor="#30573B"
+        android:pathData="M31.5,50h45v15h-45z" />
+    <!-- Rear Safari Window + Alpine Skylights -->
     <path
-        android:fillColor="#E03124"
-        android:pathData="M69,63a3,3 0,1 1,0 6a3,3 0,1 1,0 -6" />
-    <!-- Quad exhaust -->
+        android:fillColor="#182020"
+        android:pathData="M38,52.5h32v10h-32z" />
     <path
-        android:fillColor="#2A2A2A"
-        android:pathData="M42,74h4v4h-4z M48,74h4v4h-4z M56,74h4v4h-4z M62,74h4v4h-4z" />
+        android:fillColor="#182020"
+        android:pathData="M33.5,46h5v2.5h-5z M69.5,46h5v2.5h-5z" />
+
+    <!-- Lower Boxy Defender 110 Aluminum Tub -->
+    <path
+        android:fillColor="#2A4D34"
+        android:pathData="M29,63h50v15h-50z" />
+
+    <!-- Galvanized Heavy Rear Crossmember Bumper + Red Recovery Shackles -->
+    <path
+        android:fillColor="#A9B0AE"
+        android:pathData="M27.5,74.5h53v5h-53z" />
+    <path
+        android:fillColor="#C6281F"
+        android:pathData="M38,76h3.2v5.5h-3.2z M66.8,76h3.2v5.5h-3.2z" />
+
+    <!-- Classic 3-Piece Round Defender Taillight Clusters (Amber, Red, White) -->
+    <path
+        android:fillColor="#FF9614"
+        android:pathData="M33,65.2a1.8,1.8 0,1 1,0 3.6a1.8,1.8 0,1 1,0 -3.6 M75,65.2a1.8,1.8 0,1 1,0 3.6a1.8,1.8 0,1 1,0 -3.6" />
+    <path
+        android:fillColor="#E5261A"
+        android:pathData="M33,68.8a2.1,2.1 0,1 1,0 4.2a2.1,2.1 0,1 1,0 -4.2 M75,68.8a2.1,2.1 0,1 1,0 4.2a2.1,2.1 0,1 1,0 -4.2" />
+    <path
+        android:fillColor="#EFECE2"
+        android:pathData="M33,72.8a1.4,1.4 0,1 1,0 2.8a1.4,1.4 0,1 1,0 -2.8 M75,72.8a1.4,1.4 0,1 1,0 2.8a1.4,1.4 0,1 1,0 -2.8" />
+
+    <!-- Screen-LEFT Moroccan-style License Plate 2234-A-9 -->
+    <path
+        android:fillColor="#ECE8DC"
+        android:pathData="M36.5,67.5h15v5.5h-15z" />
+    <path
+        android:fillColor="#1A1A1C"
+        android:pathData="M38.2,69.6h2.2v1.2h-2.2z M41.2,69.6h2.2v1.2h-2.2z M44.2,69.6h1.8v1.2h-1.8z M46.8,69.6h3.2v1.2h-3.2z" />
+
+    <!-- Screen-RIGHT Full-Size Off-Road Spare Tire -->
+    <path
+        android:fillColor="#1B1B1B"
+        android:pathData="M61.5,52.5a9.5,9.5 0,1 1,0 19a9.5,9.5 0,1 1,0 -19" />
+    <path
+        android:fillColor="#9EA4A2"
+        android:pathData="M61.5,57a5,5 0,1 1,0 10a5,5 0,1 1,0 -10" />
+    <path
+        android:fillColor="#222424"
+        android:pathData="M61.5,60a2,2 0,1 1,0 4a2,2 0,1 1,0 -4" />
 </vector>

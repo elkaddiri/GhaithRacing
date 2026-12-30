@@ -521,13 +521,17 @@ class DesertTrack(val type: TrackType = TrackType.CANYON, val segmentCount: Int 
         val roadFlat = MathUtil.smoothstep(sample.halfWidth * 0.72f, sample.halfWidth + 4.0f, absLat)
         val bumpAmp = when (type) {
             TrackType.OFFROAD -> 0.88f
-            TrackType.MOUNTAINS -> 0.48f
-            TrackType.DESERT -> 0.42f
+            TrackType.MOUNTAINS, TrackType.VOLCANIC -> 0.48f
+            TrackType.DESERT, TrackType.OPEN_ERG -> 0.34f
+            TrackType.SAVANNA, TrackType.OASIS_VALLEY -> 0.22f
             else -> 0.35f
         }
         val bump = (MathUtil.valueNoise(s * 0.09f, lateral * 0.16f) - 0.5f) * bumpAmp * (1f - roadFlat * 0.45f)
         val washboard = if (type == TrackType.OFFROAD) sin(s * 0.9f) * 0.12f * (1f - roadFlat) else 0f
         val shoulderRise = when (type) {
+            TrackType.SAVANNA -> MathUtil.smoothstep(sample.halfWidth, sample.halfWidth + 18f, absLat) * 0.7f
+            TrackType.OPEN_ERG -> MathUtil.smoothstep(sample.halfWidth, sample.halfWidth + 16f, absLat) * 1.4f
+            TrackType.OASIS_VALLEY -> MathUtil.smoothstep(sample.halfWidth, sample.halfWidth + 12f, absLat) * 1.8f
             TrackType.DESERT -> MathUtil.smoothstep(sample.halfWidth, sample.halfWidth + 14f, absLat) * 2.2f
             TrackType.COASTAL -> if (lateral > 0f) -MathUtil.smoothstep(sample.halfWidth * 0.85f, sample.halfWidth + 12f, lateral) * 2.8f
                 else MathUtil.smoothstep(sample.halfWidth, sample.halfWidth + 8f, absLat) * 4.4f

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">GHAITH</string>
-    <string name="subtitle">Desert Canyon Racing 3D</string>
+    <string name="subtitle">Defender 110 Off-Road Racing 3D</string>
     <string name="btn_play">RACE</string>
     <string name="btn_restart">RACE AGAIN</string>
     <string name="btn_resume">RESUME</string>

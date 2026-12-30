@@ -367,8 +367,13 @@ vec3 perturbNormal(vec3 N, vec3 pos, vec2 uv, vec3 mapN, float strength) {
     vec2 st1 = dFdx(uv);
     vec2 st2 = dFdy(uv);
     float det = st1.x * st2.y - st1.y * st2.x;
-    vec3 T = normalize(abs(det) < 1e-6 ? vec3(1.0, 0.0, 0.0) : (det >= 0.0 ? (Q1 * st2.y - Q2 * st1.y) : (Q2 * st1.y - Q1 * st2.y)));
-    T = normalize(T - N * dot(N, T));
+    vec3 rawT = (abs(det) < 1e-6) ? vec3(1.0, 0.0, 0.0) : (det >= 0.0 ? (Q1 * st2.y - Q2 * st1.y) : (Q2 * st1.y - Q1 * st2.y));
+    vec3 projT = rawT - N * dot(N, rawT);
+    if (dot(projT, projT) < 1e-8) {
+        vec3 fallback = (abs(N.y) < 0.99) ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+        projT = cross(fallback, N);
+    }
+    vec3 T = normalize(projT);
     vec3 B = cross(N, T);
     vec3 tbnN = mapN * 2.0 - 1.0;
     tbnN.xy *= strength;
@@ -551,11 +556,12 @@ void main() {
     fresnel = clamp(fresnel * 1.15 + 0.08, 0.08, 0.92);
 
     vec3 R = reflect(-V, N);
-    vec3 reflSky = envSkyColor(R, L, uFogBoost);
+    vec3 reflSky = mix(envSkyColor(R, L, uFogBoost), uFogColor * 1.15, 0.42);
     float spec = pow(max(dot(R, L), 0.0), 220.0) * 5.2;
 
     float c = caustic(vWorldPos.xz * 0.62 + vec2(uTime * 0.16, -uTime * 0.13), uTime);
-    vec3 col = mix(uWaterTint, reflSky, fresnel) + vec3(1.5, 1.3, 0.85) * (c * 0.82) + vec3(2.8, 2.3, 1.5) * spec;
+    vec3 causticTint = mix(vec3(1.5, 1.3, 0.85), uFogColor * 1.85, 0.25);
+    vec3 col = mix(uWaterTint, reflSky, fresnel) + causticTint * (c * 0.82) + vec3(2.8, 2.3, 1.5) * spec;
 
     float edgeDist = min(vUv.x, 1.0 - vUv.x);
     float edgeFade = smoothstep(0.0, 0.12, edgeDist);

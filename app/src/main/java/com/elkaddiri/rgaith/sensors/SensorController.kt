@@ -83,17 +83,17 @@ class SensorController(context: Context) : SensorEventListener {
     private var hasAccelSample = false
     private var hasMagSample = false
 
-    private var rawRoll = 0f
-    private var rawPitch = 0f
-    private var zeroRoll = 0f
-    private var zeroPitch = -0.58f // Comfortable upright portrait phone holding angle (~33 deg)
-    private var calibratedOnce = false
+    @Volatile private var rawRoll = 0f
+    @Volatile private var rawPitch = 0f
+    @Volatile private var zeroRoll = 0f
+    @Volatile private var zeroPitch = -0.58f // Comfortable upright portrait phone holding angle (~33 deg)
+    @Volatile private var calibratedOnce = false
 
-    private var gyroSteerKick = 0f
-    private var filteredSteer = 0f
-    private var filteredPitch = 0f
+    @Volatile private var gyroSteerKick = 0f
+    @Volatile private var filteredSteer = 0f
+    @Volatile private var filteredPitch = 0f
     private var prevAccelMag = 9.81f
-    private var shakeBoostUntilMs = 0L
+    @Volatile private var shakeBoostUntilMs = 0L
     private var lastHapticMs = 0L
 
     @Volatile private var proxNear = false
@@ -129,10 +129,23 @@ class SensorController(context: Context) : SensorEventListener {
         if (!registered) return
         registered = false
         sensorManager.unregisterListener(this)
+        // Clear transient states so proximity/shake/tilt never stick across pause/resume
+        proxNear = false
+        gyroSteerKick = 0f
+        filteredSteer = 0f
+        filteredPitch = 0f
+        shakeBoostUntilMs = 0L
+        sensorSteer = 0f
+        sensorBrake = false
+        sensorBoost = false
     }
 
     fun toggleEnabled(): Boolean {
         enabled = !enabled
+        filteredSteer = 0f
+        filteredPitch = 0f
+        gyroSteerKick = 0f
+        proxNear = false
         if (enabled) {
             calibrateZero()
             hapticTap(30)
@@ -147,6 +160,9 @@ class SensorController(context: Context) : SensorEventListener {
     fun calibrateZero() {
         zeroRoll = rawRoll
         zeroPitch = rawPitch
+        filteredSteer = 0f
+        filteredPitch = 0f
+        gyroSteerKick = 0f
         calibratedOnce = true
         hapticTap(28)
     }
@@ -199,22 +215,29 @@ class SensorController(context: Context) : SensorEventListener {
     override fun onSensorChanged(event: SensorEvent) {
         when (event.sensor.type) {
             Sensor.TYPE_GAME_ROTATION_VECTOR, Sensor.TYPE_ROTATION_VECTOR -> {
-                SensorManager.getRotationMatrixFromVector(rotMat, event.values)
-                SensorManager.getOrientation(rotMat, orientAngles)
-                // In portrait: orientAngles[0]=azimuth, [1]=pitch, [2]=roll
-                compassDeg = (((orientAngles[0] * 180.0 / PI) + 360.0) % 360.0).toInt()
-                rawPitch = orientAngles[1]
-                rawRoll = orientAngles[2]
-                if (!calibratedOnce) {
-                    zeroRoll = 0f
-                    zeroPitch = rawPitch
-                    calibratedOnce = true
+                try {
+                    val vec = if (event.values.size > 4) event.values.copyOf(4) else event.values
+                    SensorManager.getRotationMatrixFromVector(rotMat, vec)
+                    SensorManager.getOrientation(rotMat, orientAngles)
+                    // In portrait: orientAngles[0]=azimuth, [1]=pitch, [2]=roll
+                    compassDeg = (((orientAngles[0] * 180.0 / PI) + 360.0) % 360.0).toInt()
+                    rawPitch = orientAngles[1]
+                    rawRoll = orientAngles[2]
+                    if (!calibratedOnce) {
+                        zeroRoll = 0f
+                        zeroPitch = rawPitch
+                        calibratedOnce = true
+                    }
+                } catch (_: IllegalArgumentException) {
+                    // Guard against rare vendor HAL rotation-vector length/norm bugs
                 }
             }
 
             Sensor.TYPE_GYROSCOPE -> {
-                // Y-axis angular velocity in portrait gives crisp left/right roll rate anticipation
-                gyroSteerKick = MathUtil.clamp(event.values[1] * 0.42f, -1f, 1f)
+                if (event.values.size >= 3) {
+                    // Y-axis angular velocity in portrait gives crisp left/right roll rate anticipation
+                    gyroSteerKick = MathUtil.clamp(event.values[1] * 0.42f, -1f, 1f)
+                }
             }
 
             Sensor.TYPE_ACCELEROMETER -> {

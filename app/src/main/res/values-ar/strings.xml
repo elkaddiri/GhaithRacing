@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">غيث</string>
-    <string name="subtitle">سباق الوادي الصحراوي ثلاثي الأبعاد</string>
+    <string name="subtitle">سباق الديفندر في الصحراء والبراري 3D</string>
     <string name="btn_play">ابدأ</string>
     <string name="btn_restart">إعادة السباق</string>
     <string name="btn_resume">متابعة</string>

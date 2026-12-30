@@ -138,6 +138,15 @@ class GameRenderer(
     private var emitAccum = 0f
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+        // EGL context recreation invalidates all prior GL object handles
+        shadowFbo = 0
+        shadowDepthTex = 0
+        sceneFbo = 0
+        sceneColorTex = 0
+        sceneDepthRbo = 0
+        fboWidth = 0
+        fboHeight = 0
+
         GLES30.glClearColor(0.86f, 0.56f, 0.28f, 1.0f)
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
         GLES30.glEnable(GLES30.GL_CULL_FACE)
