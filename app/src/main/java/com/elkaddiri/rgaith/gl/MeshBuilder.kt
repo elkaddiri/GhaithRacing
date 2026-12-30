@@ -20,13 +20,14 @@ class GpuMesh(
     val mode: Int = GLES30.GL_TRIANGLES
 ) {
     fun draw() {
+        if (vertexCount <= 0 || vao == 0) return
         GLES30.glBindVertexArray(vao)
         GLES30.glDrawArrays(mode, 0, vertexCount)
     }
 
     fun release() {
-        GLES30.glDeleteBuffers(1, intArrayOf(vbo), 0)
-        GLES30.glDeleteVertexArrays(1, intArrayOf(vao), 0)
+        if (vbo != 0) GLES30.glDeleteBuffers(1, intArrayOf(vbo), 0)
+        if (vao != 0) GLES30.glDeleteVertexArrays(1, intArrayOf(vao), 0)
     }
 }
 
@@ -69,6 +70,9 @@ private class FloatList(initialCapacity: Int = 8192) {
 object MeshBuilder {
 
     private fun uploadInterleaved(data: FloatArray, strideFloats: Int, attribs: List<Int>): GpuMesh {
+        if (data.isEmpty() || strideFloats <= 0) {
+            return GpuMesh(0, 0, 0)
+        }
         val vao = IntArray(1)
         val vbo = IntArray(1)
         GLES30.glGenVertexArrays(1, vao, 0)

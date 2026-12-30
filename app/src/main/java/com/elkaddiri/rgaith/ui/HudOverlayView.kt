@@ -126,14 +126,14 @@ class HudOverlayView(context: Context) : View(context) {
     private var showCredits = false
     private var showRewardsModal = false
     private var rewardsPage = 0
-    private var rewardsSnap = RewardsSnapshot()
-    private var lastRaceSummary: RaceRewardSummary? = null
-    private var rewardToastText: String? = null
-    private var rewardToastUntilMs = 0L
+    @Volatile private var rewardsSnap = RewardsSnapshot()
+    @Volatile private var lastRaceSummary: RaceRewardSummary? = null
+    @Volatile private var rewardToastText: String? = null
+    @Volatile private var rewardToastUntilMs = 0L
 
-    private var gemPopupText: String? = null
-    private var gemPopupColor: Int = Color.rgb(255, 212, 72)
-    private var gemPopupUntilMs = 0L
+    @Volatile private var gemPopupText: String? = null
+    @Volatile private var gemPopupColor: Int = Color.rgb(255, 212, 72)
+    @Volatile private var gemPopupUntilMs = 0L
 
     private var currentCamMode: CameraMode = CameraMode.CHASE
     private var camBannerUntilMs = 0L
@@ -154,6 +154,11 @@ class HudOverlayView(context: Context) : View(context) {
     private var activeBrake = false
 
     fun isUsingSteeringWheel(): Boolean = useSteeringWheel
+
+    fun setTrackTypeImmediate(trackType: TrackType) {
+        snap = snap.copy(trackType = trackType)
+        postInvalidateOnAnimation()
+    }
 
     fun updateSnapshot(newSnap: HudSnapshot, newSensors: SensorHudInfo = sensorInfo) {
         snap = newSnap
@@ -346,7 +351,7 @@ class HudOverlayView(context: Context) : View(context) {
         canvas.drawText("Developed by Mourad El kaddiri · elkaddirimourad@gmail.com", w * 0.5f, h * 0.946f, subPaint)
         subPaint.textSize = 10f * dp
         subPaint.color = Color.argb(180, 255, 224, 178)
-        canvas.drawText("com.elkaddiri.rgaith · v1.0.8", w * 0.5f, h * 0.970f, subPaint)
+        canvas.drawText("com.elkaddiri.rgaith · v1.0.9", w * 0.5f, h * 0.970f, subPaint)
         subPaint.color = Color.argb(235, 255, 224, 178)
 
         // Interactive Track Biome Selector Bar right above RACE button (10 selectable biomes!)

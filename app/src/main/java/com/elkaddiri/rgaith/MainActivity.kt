@@ -85,16 +85,26 @@ class MainActivity : AppCompatActivity() {
         hudView = HudOverlayView(this).apply {
             onStartRace = {
                 if (sensors.enabled) sensors.calibrateZero()
-                rewards.recordTrackSelected(engine.track.type)
-                engine.bestTime = rewards.getBestTimeForTrack(engine.track.type)
-                engine.startRace()
+                val chosenTrack = engine.getSelectedTrackType()
+                rewards.recordTrackSelected(chosenTrack)
+                val best = rewards.getBestTimeForTrack(chosenTrack)
                 updateRewards(rewards.getSnapshot())
+                glView.queueEvent {
+                    engine.bestTime = best
+                    engine.startRace()
+                }
             }
             onReturnToTitle = {
-                engine.returnToTitle()
+                glView.queueEvent {
+                    engine.returnToTitle()
+                }
                 updateRewards(rewards.getSnapshot())
             }
-            onTogglePause = { engine.togglePause() }
+            onTogglePause = {
+                glView.queueEvent {
+                    engine.togglePause()
+                }
+            }
             onToggleMute = { audio.toggleMute() }
             onToggleSensors = { sensors.toggleEnabled() }
             onCalibrateSensors = { sensors.calibrateZero() }
@@ -106,15 +116,17 @@ class MainActivity : AppCompatActivity() {
             }
             onPrevTrack = {
                 sensors.hapticTap(20L)
-                val prev = engine.track.type.prev()
-                engine.setTrackType(prev)
+                val prev = engine.getSelectedTrackType().prev()
+                engine.requestTrackType(prev)
                 engine.bestTime = rewards.getBestTimeForTrack(prev)
+                setTrackTypeImmediate(prev)
             }
             onNextTrack = {
                 sensors.hapticTap(20L)
-                val next = engine.track.type.next()
-                engine.setTrackType(next)
+                val next = engine.getSelectedTrackType().next()
+                engine.requestTrackType(next)
                 engine.bestTime = rewards.getBestTimeForTrack(next)
+                setTrackTypeImmediate(next)
             }
             onSteerChanged = { engine.inputSteer = it }
             onBoostChanged = { engine.inputBoost = it }

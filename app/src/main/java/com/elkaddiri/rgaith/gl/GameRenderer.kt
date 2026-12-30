@@ -561,11 +561,14 @@ class GameRenderer(
         val currentTrack = engine.track
         val tr = currentTrack.type
         if (tr != builtTrackType) {
+            val newTerrain = MeshBuilder.buildCanyonTerrain(currentTrack)
+            val newWater = MeshBuilder.buildWaterSurface(currentTrack)
             terrainMesh.release()
             waterMesh.release()
-            terrainMesh = MeshBuilder.buildCanyonTerrain(currentTrack)
-            waterMesh = MeshBuilder.buildWaterSurface(currentTrack)
+            terrainMesh = newTerrain
+            waterMesh = newWater
             builtTrackType = tr
+            snapCameraNextFrame = true
         }
 
         // Ambient Light Sensor shifts sun elevation relative to each biome's natural sun height
@@ -690,7 +693,8 @@ class GameRenderer(
         platesMesh.draw()
 
         // 2c-iii. Collectible Brilliant-Cut 3D Diamonds (Copper, Silver, Gold, Emerald, Sapphire, Ruby, Royal Diamond)
-        if (engine.gems.isNotEmpty()) {
+        val activeGems = engine.gems
+        if (activeGems.isNotEmpty()) {
             diamondShader.use()
             diamondShader.setMat4("uViewProj", viewProjMat)
             diamondShader.setVec3("uCamPos", camPos.x, camPos.y, camPos.z)
@@ -700,7 +704,7 @@ class GameRenderer(
             diamondShader.setFloat("uFogBoost", fogBoost)
             diamondShader.setFloat("uTime", engine.time)
 
-            for (gem in engine.gems) {
+            for (gem in activeGems) {
                 if (gem.collected) continue
                 val t = gem.tier
                 val bob = sin(engine.time * 3.1f + gem.phase) * 0.24f
@@ -770,21 +774,23 @@ class GameRenderer(
         GLES30.glEnable(GLES30.GL_CULL_FACE)
 
         // 2e. Oasis / Stream / Mud / Ocean Water Surface with Fresnel Reflections, Caustics & Foam
-        GLES30.glEnable(GLES30.GL_BLEND)
-        GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
-        GLES30.glDepthMask(false)
-        waterShader.use()
-        waterShader.setMat4("uViewProj", viewProjMat)
-        waterShader.setVec3("uCamPos", camPos.x, camPos.y, camPos.z)
-        waterShader.setVec3("uSunDir", sunDir.x, sunDir.y, sunDir.z)
-        waterShader.setVec3("uWaterTint", tr.waterTint[0], tr.waterTint[1], tr.waterTint[2])
-        waterShader.setVec3("uFogColor", tr.fogColor[0], tr.fogColor[1], tr.fogColor[2])
-        waterShader.setFloat("uTime", engine.time)
-        waterShader.setFloat("uFogDensity", fogDensity)
-        waterShader.setFloat("uFogBoost", fogBoost)
-        waterMesh.draw()
-        GLES30.glDepthMask(true)
-        GLES30.glDisable(GLES30.GL_BLEND)
+        if (waterMesh.vertexCount > 0) {
+            GLES30.glEnable(GLES30.GL_BLEND)
+            GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
+            GLES30.glDepthMask(false)
+            waterShader.use()
+            waterShader.setMat4("uViewProj", viewProjMat)
+            waterShader.setVec3("uCamPos", camPos.x, camPos.y, camPos.z)
+            waterShader.setVec3("uSunDir", sunDir.x, sunDir.y, sunDir.z)
+            waterShader.setVec3("uWaterTint", tr.waterTint[0], tr.waterTint[1], tr.waterTint[2])
+            waterShader.setVec3("uFogColor", tr.fogColor[0], tr.fogColor[1], tr.fogColor[2])
+            waterShader.setFloat("uTime", engine.time)
+            waterShader.setFloat("uFogDensity", fogDensity)
+            waterShader.setFloat("uFogBoost", fogBoost)
+            waterMesh.draw()
+            GLES30.glDepthMask(true)
+            GLES30.glDisable(GLES30.GL_BLEND)
+        }
 
         // 2f. Sun-lit Dust Plumes, Oasis Water Sprays & Nitro Exhaust Flames
         particles.draw(

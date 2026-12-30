@@ -67,10 +67,23 @@ data class HudSnapshot(
 class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON)) {
     val totalLaps = 3
     val cars = ArrayList<CarEntity>(12)
-    val gems = ArrayList<GemPickup>(48)
+    @Volatile var gems: List<GemPickup> = emptyList()
+        private set
     val player: CarEntity
 
-    var state: RaceState = RaceState.TITLE
+    @Volatile private var pendingTrackType: TrackType? = null
+
+    fun getSelectedTrackType(): TrackType = pendingTrackType ?: track.type
+
+    /**
+     * Thread-safe track switch request (callable from Android UI thread without blocking or racing GL thread).
+     * Applied atomically at the start of the next frame on the GL thread inside step().
+     */
+    fun requestTrackType(newType: TrackType) {
+        pendingTrackType = newType
+    }
+
+    @Volatile var state: RaceState = RaceState.TITLE
         private set
 
     var time: Float = 0f
@@ -263,6 +276,13 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
     }
 
     fun step(rawDt: Float) {
+        val queuedTrack = pendingTrackType
+        if (queuedTrack != null) {
+            pendingTrackType = null
+            if (queuedTrack != track.type) {
+                setTrackType(queuedTrack)
+            }
+        }
         val dt = rawDt.coerceIn(0.001f, 0.05f)
         time += dt
 
@@ -531,7 +551,6 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
     }
 
     private fun spawnGems() {
-        gems.clear()
         val len = track.totalLength
         val gemRng = Random(track.type.ordinal * 7919 + 42)
         // Varied, well-spaced loop of 42 pickups featuring all 7 colors from Copper to Royal Diamond!
@@ -548,6 +567,7 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
         repeat(2) { tierBag.add(GemTier.DIAMOND) }   // ألماسة ملكية (+350)
         tierBag.shuffle(gemRng)
 
+        val newGems = ArrayList<GemPickup>(count)
         val lanes = floatArrayOf(0f, -3.6f, 3.6f, -5.2f, 5.2f, -1.8f, 1.8f)
         for (i in 0 until count) {
             val s = (44f + i * baseStep) % len
@@ -556,7 +576,7 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
             val clampedLat = MathUtil.clamp(lane, -(sample.halfWidth - 2.0f), sample.halfWidth - 2.0f)
             val gy = track.getGroundHeight(s, clampedLat)
             val tier = tierBag[i % tierBag.size]
-            gems.add(
+            newGems.add(
                 GemPickup(
                     id = i,
                     s = s,
@@ -572,29 +592,31 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
             )
         }
         // Make sure the very first gems right ahead of the starting grid invite the player immediately!
-        if (gems.size >= 3) {
+        if (newGems.size >= 3) {
             val firstS = floatArrayOf(68f, 96f, 128f)
             val firstLat = floatArrayOf(0f, -2.6f, 2.6f)
             val firstTier = arrayOf(GemTier.GOLD, GemTier.SILVER, GemTier.EMERALD)
             for (k in 0..2) {
                 val sample = track.sampleAtS(firstS[k])
                 val gy = track.getGroundHeight(firstS[k], firstLat[k])
-                gems[k].s = firstS[k]
-                gems[k].lateral = firstLat[k]
-                gems[k].tier = firstTier[k]
-                gems[k].pos.set(
+                newGems[k].s = firstS[k]
+                newGems[k].lateral = firstLat[k]
+                newGems[k].tier = firstTier[k]
+                newGems[k].pos.set(
                     sample.center.x + sample.right.x * firstLat[k],
                     gy + 1.45f,
                     sample.center.z + sample.right.z * firstLat[k]
                 )
             }
         }
+        gems = newGems
     }
 
     private fun updateGems(dt: Float) {
         val len = track.totalLength
         val p = player
-        for (gem in gems) {
+        val activeGems = gems
+        for (gem in activeGems) {
             if (gem.collected) {
                 gem.respawnTimer -= dt
                 if (gem.respawnTimer <= 0f) {
@@ -652,7 +674,7 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
             bestTimeSec = bestTime,
             inWater = player.inWater,
             fogBoost = currentFogBoost,
-            trackType = track.type,
+            trackType = getSelectedTrackType(),
             gemsCollected = raceGemsCollected,
             gemCoins = raceGemCoins
         )
