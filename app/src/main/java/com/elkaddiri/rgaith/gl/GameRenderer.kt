@@ -580,16 +580,16 @@ class GameRenderer(
             snapCameraNextFrame = true
         }
 
-        // Ambient Light Sensor shifts sun elevation relative to each biome's natural sun height
-        val sunElev = (tr.sunElevBase + MathUtil.lerp(-0.10f, 0.18f, engine.ambientDaylight)).coerceIn(0.10f, 0.56f)
+        // Ambient Light Sensor gently shifts sun elevation while keeping visuals crystal clear (zero fog inflation!)
+        val sunElev = (tr.sunElevBase + MathUtil.lerp(-0.04f, 0.14f, engine.ambientDaylight)).coerceIn(0.24f, 0.62f)
         val sunDir = Vec3(
-            forwardX * 0.78f + rightX * 0.42f,
+            forwardX * 0.72f + rightX * 0.48f,
             sunElev,
-            forwardZ * 0.78f + rightZ * 0.42f
+            forwardZ * 0.72f + rightZ * 0.48f
         ).normalized()
 
-        val fogDensity = (tr.fogDensity * MathUtil.lerp(1.18f, 0.86f, engine.ambientDaylight))
-        val fogBoost = (engine.currentFogBoost + (1f - engine.ambientDaylight) * 0.22f).coerceIn(0f, 1.15f)
+        val fogDensity = tr.fogDensity
+        val fogBoost = tr.baseFogBoost.coerceIn(0f, 0.18f)
 
         // === PASS 1: Real-Time Directional Shadow Map ===
         if (shadowFbo != 0) {
@@ -600,9 +600,10 @@ class GameRenderer(
         val targetFbo = if (sceneFbo != 0) sceneFbo else 0
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, targetFbo)
         GLES30.glViewport(0, 0, screenWidth, screenHeight)
+        GLES30.glClearColor(tr.skyHorizon[0], tr.skyHorizon[1], tr.skyHorizon[2], 1.0f)
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
 
-        // 2a. Sky Dome (per-biome Rayleigh/Mie gradient)
+        // 2a. Sky Dome (crisp clear-day Rayleigh gradient + cumulus clouds)
         System.arraycopy(viewMat, 0, skyViewMat, 0, 16)
         skyViewMat[12] = 0f; skyViewMat[13] = 0f; skyViewMat[14] = 0f
         Matrix.multiplyMM(skyViewProjMat, 0, projMat, 0, skyViewMat, 0)
@@ -631,6 +632,9 @@ class GameRenderer(
         terrainShader.setMat4("uLightSpaceMatrix", lightSpaceMat)
         terrainShader.setVec3("uCamPos", camPos.x, camPos.y, camPos.z)
         terrainShader.setVec3("uSunDir", sunDir.x, sunDir.y, sunDir.z)
+        terrainShader.setVec3("uSunColor", tr.sunColor[0], tr.sunColor[1], tr.sunColor[2])
+        terrainShader.setVec3("uSkyHorizon", tr.skyHorizon[0], tr.skyHorizon[1], tr.skyHorizon[2])
+        terrainShader.setVec3("uSkyZenith", tr.skyZenith[0], tr.skyZenith[1], tr.skyZenith[2])
         terrainShader.setVec3("uFogColor", tr.fogColor[0], tr.fogColor[1], tr.fogColor[2])
         terrainShader.setVec3("uFogSunColor", tr.fogSunColor[0], tr.fogSunColor[1], tr.fogSunColor[2])
         terrainShader.setVec3("uRockTintLow", tr.rockTintLow[0], tr.rockTintLow[1], tr.rockTintLow[2])
@@ -666,6 +670,9 @@ class GameRenderer(
         carShader.setMat4("uLightSpaceMatrix", lightSpaceMat)
         carShader.setVec3("uCamPos", camPos.x, camPos.y, camPos.z)
         carShader.setVec3("uSunDir", sunDir.x, sunDir.y, sunDir.z)
+        carShader.setVec3("uSunColor", tr.sunColor[0], tr.sunColor[1], tr.sunColor[2])
+        carShader.setVec3("uSkyHorizon", tr.skyHorizon[0], tr.skyHorizon[1], tr.skyHorizon[2])
+        carShader.setVec3("uSkyZenith", tr.skyZenith[0], tr.skyZenith[1], tr.skyZenith[2])
         carShader.setVec3("uFogColor", tr.fogColor[0], tr.fogColor[1], tr.fogColor[2])
         carShader.setVec3("uFogSunColor", tr.fogSunColor[0], tr.fogSunColor[1], tr.fogSunColor[2])
         carShader.setFloat("uFogDensity", fogDensity)
@@ -708,6 +715,8 @@ class GameRenderer(
             diamondShader.setMat4("uViewProj", viewProjMat)
             diamondShader.setVec3("uCamPos", camPos.x, camPos.y, camPos.z)
             diamondShader.setVec3("uSunDir", sunDir.x, sunDir.y, sunDir.z)
+            diamondShader.setVec3("uSkyHorizon", tr.skyHorizon[0], tr.skyHorizon[1], tr.skyHorizon[2])
+            diamondShader.setVec3("uSkyZenith", tr.skyZenith[0], tr.skyZenith[1], tr.skyZenith[2])
             diamondShader.setVec3("uFogColor", tr.fogColor[0], tr.fogColor[1], tr.fogColor[2])
             diamondShader.setFloat("uFogDensity", fogDensity)
             diamondShader.setFloat("uFogBoost", fogBoost)
@@ -791,6 +800,8 @@ class GameRenderer(
             waterShader.setMat4("uViewProj", viewProjMat)
             waterShader.setVec3("uCamPos", camPos.x, camPos.y, camPos.z)
             waterShader.setVec3("uSunDir", sunDir.x, sunDir.y, sunDir.z)
+            waterShader.setVec3("uSkyHorizon", tr.skyHorizon[0], tr.skyHorizon[1], tr.skyHorizon[2])
+            waterShader.setVec3("uSkyZenith", tr.skyZenith[0], tr.skyZenith[1], tr.skyZenith[2])
             waterShader.setVec3("uWaterTint", tr.waterTint[0], tr.waterTint[1], tr.waterTint[2])
             waterShader.setVec3("uFogColor", tr.fogColor[0], tr.fogColor[1], tr.fogColor[2])
             waterShader.setFloat("uTime", engine.time)
@@ -835,16 +846,16 @@ class GameRenderer(
     }
 
     private fun renderShadowPass(player: CarEntity, fx: Float, fz: Float, sunDir: Vec3) {
-        val focusX = player.pos.x + fx * 18f
+        val focusX = player.pos.x + fx * 15f
         val focusY = player.pos.y
-        val focusZ = player.pos.z + fz * 18f
+        val focusZ = player.pos.z + fz * 15f
 
         val sunPosX = focusX + sunDir.x * 68f
         val sunPosY = focusY + sunDir.y * 68f
         val sunPosZ = focusZ + sunDir.z * 68f
 
         Matrix.setLookAtM(lightViewMat, 0, sunPosX, sunPosY, sunPosZ, focusX, focusY, focusZ, 0f, 1f, 0f)
-        Matrix.orthoM(lightProjMat, 0, -38f, 38f, -38f, 38f, 10f, 160f)
+        Matrix.orthoM(lightProjMat, 0, -34f, 34f, -34f, 34f, 10f, 160f)
         Matrix.multiplyMM(lightSpaceMat, 0, lightProjMat, 0, lightViewMat, 0)
 
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, shadowFbo)

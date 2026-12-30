@@ -618,19 +618,20 @@ object MeshBuilder {
                     val bx = s.center.x + s.right.x * lat
                     val by = track.getGroundHeight(s.s, lat)
                     val bz = s.center.z + s.right.z * lat
-                    addScrubBush(out, bx, by, bz, 0.45f + rng.nextFloat() * 0.65f, rng)
+                    addScrubBush(out, bx, by, bz, 0.50f + rng.nextFloat() * 0.68f, track.type, rng)
                 }
             }
 
-            // Weathered wooden course stakes with red desert marker strips
+            // Crisp weathered wooden course stakes with high-visibility red/white rally strips
             if (i % 15 == 0) {
                 for (side in intArrayOf(-1, 1)) {
                     val lat = side * (s.halfWidth - 0.45f)
                     val px = s.center.x + s.right.x * lat
                     val py = track.getGroundHeight(s.s, lat)
                     val pz = s.center.z + s.right.z * lat
-                    addTerrainPropBox(out, px, py + 0.72f, pz, 0.14f, 1.45f, 0.14f, 0.36f, 0.22f, 0.12f)
-                    addTerrainPropBox(out, px, py + 1.32f, pz, 0.36f, 0.18f, 0.08f, 0.85f, 0.16f, 0.11f)
+                    addTerrainPropBox(out, px, py + 0.72f, pz, 0.14f, 1.45f, 0.14f, 0.34f, 0.23f, 0.14f)
+                    addTerrainPropBox(out, px, py + 1.18f, pz, 0.36f, 0.16f, 0.08f, 0.94f, 0.94f, 0.92f)
+                    addTerrainPropBox(out, px, py + 1.36f, pz, 0.36f, 0.18f, 0.08f, 0.88f, 0.14f, 0.10f)
                 }
             }
         }
@@ -642,24 +643,27 @@ object MeshBuilder {
     }
 
     private fun addAcaciaTree(out: FloatList, cx: Float, cy: Float, cz: Float, height: Float, rng: Random) {
-        // Slanted weathered trunk + wide flat African/Moroccan savanna canopy
+        // Slanted weathered trunk + branching fork + wide natural savanna olive-green canopy
         val leanX = (rng.nextFloat() - 0.5f) * 0.9f
         val leanZ = (rng.nextFloat() - 0.5f) * 0.9f
-        addTerrainPropBox(out, cx + leanX * 0.4f, cy + height * 0.45f, cz + leanZ * 0.4f, 0.34f, height * 0.92f, 0.34f, 0.34f, 0.22f, 0.12f)
+        addTerrainPropBox(out, cx + leanX * 0.35f, cy + height * 0.38f, cz + leanZ * 0.35f, 0.34f, height * 0.78f, 0.34f, 0.33f, 0.22f, 0.13f)
         val topX = cx + leanX
-        val topY = cy + height * 0.92f
+        val topY = cy + height * 0.90f
         val topZ = cz + leanZ
-        val canopyR = height * (0.68f + rng.nextFloat() * 0.22f)
-        val gR = 0.28f + rng.nextFloat() * 0.08f
-        val gG = 0.38f + rng.nextFloat() * 0.08f
-        val gB = 0.14f + rng.nextFloat() * 0.04f
-        val sides = 7
-        val topCenter = Vec3(topX, topY + 0.55f, topZ)
+        // Secondary diverging support branch
+        addTerrainPropBox(out, cx + leanX * 0.75f + 0.55f, cy + height * 0.72f, cz + leanZ * 0.75f, 0.16f, height * 0.34f, 0.16f, 0.30f, 0.20f, 0.12f)
+        addTerrainPropBox(out, cx + leanX * 0.75f - 0.48f, cy + height * 0.74f, cz + leanZ * 0.75f + 0.28f, 0.16f, height * 0.30f, 0.16f, 0.30f, 0.20f, 0.12f)
+        val canopyR = height * (0.72f + rng.nextFloat() * 0.22f)
+        val gR = 0.22f + rng.nextFloat() * 0.08f
+        val gG = 0.42f + rng.nextFloat() * 0.10f
+        val gB = 0.13f + rng.nextFloat() * 0.05f
+        val sides = 8
+        val topCenter = Vec3(topX, topY + 0.62f, topZ)
         val botCenter = Vec3(topX, topY - 0.22f, topZ)
         val ring = Array(sides) { i ->
             val a = (i / sides.toFloat()) * 2f * PI.toFloat()
-            val w = 0.85f + rng.nextFloat() * 0.30f
-            Vec3(topX + cos(a) * canopyR * w, topY + (rng.nextFloat() - 0.5f) * 0.22f, topZ + sin(a) * canopyR * w)
+            val w = 0.86f + rng.nextFloat() * 0.28f
+            Vec3(topX + cos(a) * canopyR * w, topY + (rng.nextFloat() - 0.5f) * 0.20f, topZ + sin(a) * canopyR * w)
         }
         for (i in 0 until sides) {
             val a = ring[i]
@@ -667,69 +671,95 @@ object MeshBuilder {
             val n1 = b.sub(a).cross(topCenter.sub(a)).normalized()
             out.addPosNormUvCol(a.x, a.y, a.z, n1.x, n1.y, n1.z, 0f, 0f, gR, gG, gB, -1.0f)
             out.addPosNormUvCol(b.x, b.y, b.z, n1.x, n1.y, n1.z, 0f, 0f, gR, gG, gB, -1.0f)
-            out.addPosNormUvCol(topCenter.x, topCenter.y, topCenter.z, n1.x, n1.y, n1.z, 0f, 0f, gR * 1.18f, gG * 1.15f, gB, -1.0f)
+            out.addPosNormUvCol(topCenter.x, topCenter.y, topCenter.z, n1.x, n1.y, n1.z, 0f, 0f, gR * 1.24f, gG * 1.20f, gB * 1.05f, -1.0f)
 
             val n2 = a.sub(b).cross(botCenter.sub(b)).normalized()
-            out.addPosNormUvCol(b.x, b.y, b.z, n2.x, n2.y, n2.z, 0f, 0f, gR * 0.72f, gG * 0.72f, gB * 0.72f, -1.0f)
-            out.addPosNormUvCol(a.x, a.y, a.z, n2.x, n2.y, n2.z, 0f, 0f, gR * 0.72f, gG * 0.72f, gB * 0.72f, -1.0f)
-            out.addPosNormUvCol(botCenter.x, botCenter.y, botCenter.z, n2.x, n2.y, n2.z, 0f, 0f, gR * 0.65f, gG * 0.65f, gB * 0.65f, -1.0f)
+            out.addPosNormUvCol(b.x, b.y, b.z, n2.x, n2.y, n2.z, 0f, 0f, gR * 0.64f, gG * 0.66f, gB * 0.62f, -1.0f)
+            out.addPosNormUvCol(a.x, a.y, a.z, n2.x, n2.y, n2.z, 0f, 0f, gR * 0.64f, gG * 0.66f, gB * 0.62f, -1.0f)
+            out.addPosNormUvCol(botCenter.x, botCenter.y, botCenter.z, n2.x, n2.y, n2.z, 0f, 0f, gR * 0.56f, gG * 0.58f, gB * 0.54f, -1.0f)
         }
     }
 
     private fun addPineTree(out: FloatList, cx: Float, cy: Float, cz: Float, height: Float, snowy: Boolean, rng: Random) {
-        // Trunk
-        addTerrainPropBox(out, cx, cy + height * 0.18f, cz, 0.34f, height * 0.38f, 0.34f, 0.26f, 0.16f, 0.09f)
-        // 3 stacked tapered evergreen needle tiers
-        val gR = 0.12f + rng.nextFloat() * 0.06f
-        val gG = 0.26f + rng.nextFloat() * 0.10f
-        val gB = 0.13f + rng.nextFloat() * 0.05f
-        for (tier in 0..2) {
-            val baseY = cy + height * (0.28f + tier * 0.22f)
-            val tierH = height * (0.38f - tier * 0.07f)
-            val rad = height * (0.28f - tier * 0.06f)
+        // Textured bark trunk
+        addTerrainPropBox(out, cx, cy + height * 0.17f, cz, 0.36f, height * 0.36f, 0.36f, 0.28f, 0.18f, 0.10f)
+        // 4 full staggered Atlas cedar/pine evergreen tiers in vibrant natural forest greens
+        val gR = 0.09f + rng.nextFloat() * 0.05f
+        val gG = 0.30f + rng.nextFloat() * 0.12f
+        val gB = 0.11f + rng.nextFloat() * 0.05f
+        val sides = 6
+        for (tier in 0..3) {
+            val baseY = cy + height * (0.22f + tier * 0.185f)
+            val tierH = height * (0.34f - tier * 0.045f)
+            val rad = height * (0.31f - tier * 0.058f)
             val tip = Vec3(cx, baseY + tierH, cz)
-            val r = if (snowy && tier == 2) 0.78f else gR
-            val g = if (snowy && tier == 2) 0.84f else gG
-            val b = if (snowy && tier == 2) 0.90f else gB
-            val sides = 5
+            val angleOff = tier * 0.52f
+            val shade = 0.86f + tier * 0.10f
+            val r = if (snowy && tier == 3) 0.90f else gR * shade
+            val g = if (snowy && tier == 3) 0.94f else gG * shade
+            val b = if (snowy && tier == 3) 0.98f else gB * shade
             for (i in 0 until sides) {
-                val a0 = (i / sides.toFloat()) * 2f * PI.toFloat()
-                val a1 = ((i + 1) / sides.toFloat()) * 2f * PI.toFloat()
+                val a0 = (i / sides.toFloat()) * 2f * PI.toFloat() + angleOff
+                val a1 = ((i + 1) / sides.toFloat()) * 2f * PI.toFloat() + angleOff
                 val p0 = Vec3(cx + cos(a0) * rad, baseY, cz + sin(a0) * rad)
                 val p1 = Vec3(cx + cos(a1) * rad, baseY, cz + sin(a1) * rad)
                 val n = p1.sub(p0).cross(tip.sub(p0)).normalized()
-                out.addPosNormUvCol(p0.x, p0.y, p0.z, n.x, n.y, n.z, 0f, 0f, r, g, b, -1.0f)
-                out.addPosNormUvCol(p1.x, p1.y, p1.z, n.x, n.y, n.z, 0f, 0f, r, g, b, -1.0f)
-                out.addPosNormUvCol(tip.x, tip.y, tip.z, n.x, n.y, n.z, 0f, 0f, r * 1.15f, g * 1.15f, b * 1.15f, -1.0f)
+                out.addPosNormUvCol(p0.x, p0.y, p0.z, n.x, n.y, n.z, 0f, 0f, r * 0.92f, g * 0.92f, b * 0.92f, -1.0f)
+                out.addPosNormUvCol(p1.x, p1.y, p1.z, n.x, n.y, n.z, 0f, 0f, r * 0.92f, g * 0.92f, b * 0.92f, -1.0f)
+                out.addPosNormUvCol(tip.x, tip.y, tip.z, n.x, n.y, n.z, 0f, 0f, (r * 1.18f).coerceAtMost(1f), (g * 1.18f).coerceAtMost(1f), (b * 1.14f).coerceAtMost(1f), -1.0f)
             }
         }
     }
 
     private fun addPalmTree(out: FloatList, cx: Float, cy: Float, cz: Float, height: Float, rng: Random) {
-        val leanX = (rng.nextFloat() - 0.5f) * 1.1f
-        val leanZ = (rng.nextFloat() - 0.5f) * 1.1f
-        val segs = 4
+        val leanX = (rng.nextFloat() - 0.5f) * 1.2f
+        val leanZ = (rng.nextFloat() - 0.5f) * 1.2f
+        val segs = 5
         var prevX = cx; var prevY = cy; var prevZ = cz
         for (i in 1..segs) {
             val t = i.toFloat() / segs
             val nx = cx + leanX * t * t
             val ny = cy + height * t
             val nz = cz + leanZ * t * t
-            addTerrainPropBox(out, (prevX + nx) * 0.5f, (prevY + ny) * 0.5f, (prevZ + nz) * 0.5f, 0.30f, (ny - prevY) + 0.1f, 0.30f, 0.44f, 0.29f, 0.16f)
+            val thick = MathUtil.lerp(0.36f, 0.22f, t)
+            val barkTone = if (i % 2 == 0) 0.92f else 1.06f
+            addTerrainPropBox(out, (prevX + nx) * 0.5f, (prevY + ny) * 0.5f, (prevZ + nz) * 0.5f, thick, (ny - prevY) + 0.14f, thick, 0.42f * barkTone, 0.28f * barkTone, 0.15f * barkTone)
             prevX = nx; prevY = ny; prevZ = nz
         }
-        // Radiating palm fronds
-        val fronds = 6
+        // 10 gracefully arched 2-segment date-palm fronds in vivid natural greens
+        val fronds = 10
         for (f in 0 until fronds) {
-            val ang = (f / fronds.toFloat()) * 2f * PI.toFloat() + rng.nextFloat() * 0.25f
-            val len = 2.0f + rng.nextFloat() * 0.9f
-            val base0 = Vec3(prevX - sin(ang) * 0.22f, prevY, prevZ + cos(ang) * 0.22f)
-            val base1 = Vec3(prevX + sin(ang) * 0.22f, prevY, prevZ - cos(ang) * 0.22f)
-            val tip = Vec3(prevX + cos(ang) * len, prevY - 0.45f, prevZ + sin(ang) * len)
-            val n = base1.sub(base0).cross(tip.sub(base0)).normalized()
-            out.addPosNormUvCol(base0.x, base0.y, base0.z, n.x, n.y, n.z, 0f, 0f, 0.22f, 0.42f, 0.16f, -1.0f)
-            out.addPosNormUvCol(base1.x, base1.y, base1.z, n.x, n.y, n.z, 0f, 0f, 0.22f, 0.42f, 0.16f, -1.0f)
-            out.addPosNormUvCol(tip.x, tip.y, tip.z, n.x, n.y, n.z, 0f, 0f, 0.28f, 0.48f, 0.18f, -1.0f)
+            val ang = (f / fronds.toFloat()) * 2f * PI.toFloat() + rng.nextFloat() * 0.18f
+            val len = 2.2f + rng.nextFloat() * 0.9f
+            val droop = if (f % 2 == 0) -0.85f else -0.35f
+            val sx = -sin(ang); val sz = cos(ang)
+            val dx = cos(ang); val dz = sin(ang)
+            val midX = prevX + dx * (len * 0.52f)
+            val midY = prevY + 0.45f
+            val midZ = prevZ + dz * (len * 0.52f)
+            val tip = Vec3(prevX + dx * len, prevY + droop, prevZ + dz * len)
+
+            val b0 = Vec3(prevX + sx * 0.16f, prevY, prevZ + sz * 0.16f)
+            val b1 = Vec3(prevX - sx * 0.16f, prevY, prevZ - sz * 0.16f)
+            val m0 = Vec3(midX + sx * 0.26f, midY, midZ + sz * 0.26f)
+            val m1 = Vec3(midX - sx * 0.26f, midY, midZ - sz * 0.26f)
+
+            val gr = 0.16f + rng.nextFloat() * 0.08f
+            val gg = 0.44f + rng.nextFloat() * 0.14f
+            val gb = 0.14f + rng.nextFloat() * 0.04f
+
+            val n1 = b1.sub(b0).cross(m0.sub(b0)).normalized()
+            out.addPosNormUvCol(b0.x, b0.y, b0.z, n1.x, n1.y, n1.z, 0f, 0f, gr * 0.85f, gg * 0.85f, gb * 0.85f, -1.0f)
+            out.addPosNormUvCol(b1.x, b1.y, b1.z, n1.x, n1.y, n1.z, 0f, 0f, gr * 0.85f, gg * 0.85f, gb * 0.85f, -1.0f)
+            out.addPosNormUvCol(m0.x, m0.y, m0.z, n1.x, n1.y, n1.z, 0f, 0f, gr, gg, gb, -1.0f)
+            out.addPosNormUvCol(b1.x, b1.y, b1.z, n1.x, n1.y, n1.z, 0f, 0f, gr * 0.85f, gg * 0.85f, gb * 0.85f, -1.0f)
+            out.addPosNormUvCol(m1.x, m1.y, m1.z, n1.x, n1.y, n1.z, 0f, 0f, gr, gg, gb, -1.0f)
+            out.addPosNormUvCol(m0.x, m0.y, m0.z, n1.x, n1.y, n1.z, 0f, 0f, gr, gg, gb, -1.0f)
+
+            val n2 = m1.sub(m0).cross(tip.sub(m0)).normalized()
+            out.addPosNormUvCol(m0.x, m0.y, m0.z, n2.x, n2.y, n2.z, 0f, 0f, gr, gg, gb, -1.0f)
+            out.addPosNormUvCol(m1.x, m1.y, m1.z, n2.x, n2.y, n2.z, 0f, 0f, gr, gg, gb, -1.0f)
+            out.addPosNormUvCol(tip.x, tip.y, tip.z, n2.x, n2.y, n2.z, 0f, 0f, gr * 1.24f, gg * 1.18f, gb * 1.05f, -1.0f)
         }
     }
 
@@ -767,11 +797,11 @@ object MeshBuilder {
         val rx = s.center.x + s.right.x * span
         val rz = s.center.z + s.right.z * span
 
-        // Twin rusted steel tower pillars
-        addTerrainPropBox(out, lx, baseY + 4.4f, lz, 0.9f, 9.2f, 0.9f, 0.34f, 0.19f, 0.12f)
-        addTerrainPropBox(out, rx, baseY + 4.4f, rz, 0.9f, 9.2f, 0.9f, 0.34f, 0.19f, 0.12f)
+        // Twin brushed-steel tower pillars
+        addTerrainPropBox(out, lx, baseY + 4.4f, lz, 0.9f, 9.2f, 0.9f, 0.28f, 0.26f, 0.24f)
+        addTerrainPropBox(out, rx, baseY + 4.4f, rz, 0.9f, 9.2f, 0.9f, 0.28f, 0.26f, 0.24f)
 
-        // Overhead crossbar beam segmented along track right vector with alternating red/sand banner blocks
+        // Overhead crossbar beam segmented along track right vector with crisp red/white rally banner
         val segs = 12
         for (i in 0 until segs) {
             val t = (i + 0.5f) / segs
@@ -781,29 +811,36 @@ object MeshBuilder {
             addTerrainPropBox(
                 out, cx, topY, cz,
                 2.0f, 0.95f, 0.55f,
-                if (isRed) 0.78f else 0.86f,
-                if (isRed) 0.16f else 0.78f,
-                if (isRed) 0.10f else 0.64f
+                if (isRed) 0.84f else 0.95f,
+                if (isRed) 0.14f else 0.95f,
+                if (isRed) 0.11f else 0.93f
             )
         }
     }
 
-    private fun addScrubBush(out: FloatList, cx: Float, cy: Float, cz: Float, scale: Float, rng: Random) {
-        val branches = 4
+    private fun addScrubBush(out: FloatList, cx: Float, cy: Float, cz: Float, scale: Float, type: TrackType, rng: Random) {
+        val (baseR, baseG, baseB) = when (type) {
+            TrackType.FOREST, TrackType.OASIS_VALLEY -> Triple(0.14f, 0.44f, 0.14f)
+            TrackType.OFFROAD, TrackType.MOUNTAINS -> Triple(0.20f, 0.42f, 0.16f)
+            TrackType.SAVANNA -> Triple(0.38f, 0.46f, 0.16f)
+            TrackType.DESERT, TrackType.OPEN_ERG -> Triple(0.46f, 0.42f, 0.20f)
+            else -> Triple(0.28f, 0.38f, 0.18f) // Canyon / Coastal sage-green scrub
+        }
+        val branches = 5
         for (b in 0 until branches) {
-            val ang = (b / branches.toFloat()) * 2f * PI.toFloat() + rng.nextFloat() * 0.6f
-            val h = scale * (0.7f + rng.nextFloat() * 0.6f)
-            val spread = scale * 0.45f
+            val ang = (b / branches.toFloat()) * 2f * PI.toFloat() + rng.nextFloat() * 0.5f
+            val h = scale * (0.72f + rng.nextFloat() * 0.58f)
+            val spread = scale * 0.48f
             val tip = Vec3(cx + cos(ang) * spread, cy + h, cz + sin(ang) * spread)
-            val b0 = Vec3(cx - sin(ang) * 0.18f * scale, cy, cz + cos(ang) * 0.18f * scale)
-            val b1 = Vec3(cx + sin(ang) * 0.18f * scale, cy, cz - cos(ang) * 0.18f * scale)
+            val b0 = Vec3(cx - sin(ang) * 0.20f * scale, cy, cz + cos(ang) * 0.20f * scale)
+            val b1 = Vec3(cx + sin(ang) * 0.20f * scale, cy, cz - cos(ang) * 0.20f * scale)
             val n = b1.sub(b0).cross(tip.sub(b0)).normalized()
-            val gr = 0.28f + rng.nextFloat() * 0.08f
-            val gg = 0.26f + rng.nextFloat() * 0.08f
-            val gb = 0.13f + rng.nextFloat() * 0.04f
-            out.addPosNormUvCol(b0.x, b0.y, b0.z, n.x, n.y, n.z, 0f, 0f, gr, gg, gb, -1.0f)
-            out.addPosNormUvCol(b1.x, b1.y, b1.z, n.x, n.y, n.z, 0f, 0f, gr, gg, gb, -1.0f)
-            out.addPosNormUvCol(tip.x, tip.y, tip.z, n.x, n.y, n.z, 0f, 0f, gr * 1.15f, gg * 1.15f, gb, -1.0f)
+            val gr = baseR + rng.nextFloat() * 0.08f
+            val gg = baseG + rng.nextFloat() * 0.10f
+            val gb = baseB + rng.nextFloat() * 0.05f
+            out.addPosNormUvCol(b0.x, b0.y, b0.z, n.x, n.y, n.z, 0f, 0f, gr * 0.85f, gg * 0.85f, gb * 0.85f, -1.0f)
+            out.addPosNormUvCol(b1.x, b1.y, b1.z, n.x, n.y, n.z, 0f, 0f, gr * 0.85f, gg * 0.85f, gb * 0.85f, -1.0f)
+            out.addPosNormUvCol(tip.x, tip.y, tip.z, n.x, n.y, n.z, 0f, 0f, (gr * 1.22f).coerceAtMost(1f), (gg * 1.20f).coerceAtMost(1f), (gb * 1.05f).coerceAtMost(1f), -1.0f)
         }
     }
 

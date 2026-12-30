@@ -96,17 +96,15 @@ vec3 acesToneMap(vec3 x) {
     return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
 }
 
-vec3 envSkyColor(vec3 dir, vec3 sunDir, float fogBoost) {
+vec3 envSkyColor(vec3 dir, vec3 sunDir, vec3 horizonCol, vec3 zenithCol) {
     float elev = clamp(dir.y, -0.1, 1.0);
-    vec3 groundBounce = vec3(0.28, 0.15, 0.08);
-    vec3 horizon = mix(vec3(0.95, 0.60, 0.28), vec3(1.02, 0.72, 0.36), fogBoost);
-    vec3 midSky  = mix(vec3(0.76, 0.52, 0.36), vec3(0.84, 0.60, 0.38), fogBoost);
-    vec3 zenith  = vec3(0.22, 0.40, 0.68);
-    vec3 col = mix(horizon, midSky, smoothstep(0.0, 0.24, elev));
-    col = mix(col, zenith, smoothstep(0.18, 0.85, elev));
+    vec3 groundBounce = horizonCol * 0.28 + vec3(0.08, 0.08, 0.07);
+    vec3 midSky = mix(horizonCol, zenithCol, 0.48);
+    vec3 col = mix(horizonCol, midSky, smoothstep(0.0, 0.26, elev));
+    col = mix(col, zenithCol, smoothstep(0.20, 0.85, elev));
     col = mix(groundBounce, col, smoothstep(-0.08, 0.04, dir.y));
     float sunDot = max(dot(normalize(dir), sunDir), 0.0);
-    col += vec3(1.6, 1.15, 0.65) * (pow(sunDot, 16.0) * 0.45 + pow(sunDot, 128.0) * 1.4);
+    col += vec3(1.15, 1.08, 0.92) * (pow(sunDot, 24.0) * 0.28 + pow(sunDot, 192.0) * 1.15);
     return col;
 }
 
@@ -155,12 +153,12 @@ float sampleShadowPCF(sampler2D shadowMap, vec4 lightSpacePos, vec3 N, vec3 L) {
     if (proj.z > 1.0 || proj.x < 0.0 || proj.x > 1.0 || proj.y < 0.0 || proj.y > 1.0) {
         return 1.0;
     }
-    float bias = max(0.0032 * (1.0 - max(dot(N, L), 0.0)), 0.0009);
+    float bias = max(0.0024 * (1.0 - max(dot(N, L), 0.0)), 0.00065);
     vec2 texel = vec2(1.0) / vec2(textureSize(shadowMap, 0));
     float shadow = 0.0;
     for (int y = -1; y <= 1; y++) {
         for (int x = -1; x <= 1; x++) {
-            float d = texture(shadowMap, proj.xy + vec2(float(x), float(y)) * texel * 1.25).r;
+            float d = texture(shadowMap, proj.xy + vec2(float(x), float(y)) * texel * 0.95).r;
             shadow += (proj.z - bias > d) ? 0.0 : 1.0;
         }
     }
@@ -235,41 +233,37 @@ void main() {
     vec3 sunDir = normalize(uSunDir);
     float elev = clamp(dir.y, 0.0, 1.0);
 
-    // Per-biome Rayleigh atmospheric gradient
-    vec3 horizon = mix(uSkyHorizon, uSkyHorizon * 1.08 + vec3(0.08, 0.08, 0.02), uFogBoost * 0.65);
-    vec3 midSky  = mix(uSkyMid, uSkyMid * 1.06, uFogBoost * 0.5);
+    // Crisp Rayleigh clear-day atmospheric gradient
+    vec3 horizon = uSkyHorizon;
+    vec3 midSky  = uSkyMid;
     vec3 zenith  = uSkyZenith;
 
-    vec3 col = mix(horizon, midSky, smoothstep(0.0, 0.22, elev));
-    col = mix(col, zenith, smoothstep(0.16, 0.78, elev));
+    vec3 col = mix(horizon, midSky, smoothstep(0.0, 0.24, elev));
+    col = mix(col, zenith, smoothstep(0.18, 0.80, elev));
 
-    // Soft wispy clouds lit from underneath by sun
-    if (elev > 0.04) {
-        vec2 cuv = dir.xz / (elev + 0.18) * 1.45 + vec2(uTime * 0.008, -uTime * 0.005);
-        float c = noise(cuv) * 0.55 + noise(cuv * 2.3 + 4.1) * 0.30 + noise(cuv * 5.2 - 1.7) * 0.15;
-        float cloudMask = smoothstep(0.56, 0.84, c) * smoothstep(0.04, 0.22, elev) * (1.0 - smoothstep(0.55, 0.95, elev));
-        float sunLit = pow(max(dot(dir, sunDir), 0.0), 3.0);
-        vec3 cloudCol = mix(midSky * 0.92, horizon * 1.18, sunLit * 0.8 + 0.25);
-        col = mix(col, cloudCol, cloudMask * 0.48);
+    // Clean, realistic sunlit cumulus clouds with soft blue-grey undersides
+    if (elev > 0.05) {
+        vec2 cuv = dir.xz / (elev + 0.20) * 1.35 + vec2(uTime * 0.006, -uTime * 0.004);
+        float c = noise(cuv) * 0.56 + noise(cuv * 2.4 + 4.1) * 0.29 + noise(cuv * 5.4 - 1.7) * 0.15;
+        float cloudMask = smoothstep(0.55, 0.80, c) * smoothstep(0.05, 0.20, elev) * (1.0 - smoothstep(0.62, 0.96, elev));
+        float sunEdge = noise(cuv + sunDir.xz * 0.09);
+        float lit = clamp(0.58 + (c - sunEdge) * 2.2, 0.22, 1.0);
+        vec3 cloudShade = mix(midSky * 0.78 + vec3(0.18), horizon * 0.96, 0.35);
+        vec3 cloudTop = vec3(1.12, 1.10, 1.06);
+        vec3 cloudCol = mix(cloudShade, cloudTop, lit);
+        col = mix(col, cloudCol, cloudMask * 0.72);
     }
 
-    // Mie scattering sun corona + crisp bright solar disc
+    // Tight crisp Mie scattering sun corona + clean solar disc (zero hazy washout)
     float mu = max(dot(dir, sunDir), 0.0);
-    float mieBroad = pow(mu, 6.0) * 0.52;
-    float mieTight = pow(mu, 48.0) * 0.95;
-    float disc = smoothstep(0.9958, 0.9982, mu) * 3.8;
-    col += horizon * mieBroad * 0.85 + vec3(1.5, 1.25, 0.86) * mieTight + vec3(3.0, 2.8, 2.2) * disc;
+    float mieBroad = pow(mu, 18.0) * 0.22;
+    float mieTight = pow(mu, 96.0) * 0.65;
+    float disc = smoothstep(0.9968, 0.9988, mu) * 3.4;
+    col += horizon * mieBroad + vec3(1.25, 1.16, 0.95) * mieTight + vec3(2.8, 2.7, 2.4) * disc;
 
-    // Volumetric god-rays fanning through haze
-    float rayAngle = atan(dir.y - sunDir.y, dir.x - sunDir.x);
-    float rays = 0.5 + 0.5 * sin(rayAngle * 15.0 + uTime * 0.1);
-    rays *= 0.5 + 0.5 * sin(rayAngle * 27.0 - uTime * 0.07);
-    float rayMask = pow(mu, 4.5) * (1.0 - smoothstep(0.06, 0.72, elev));
-    col += horizon * rays * rayMask * (0.24 + 0.34 * uFogBoost);
-
-    // Lower atmospheric dust/mist band
-    float dustBand = exp(-elev * 10.0);
-    col = mix(col, horizon * 0.92, dustBand * (0.42 + 0.24 * uFogBoost));
+    // Very subtle atmospheric horizon band (keeps distant mountains crisp!)
+    float dustBand = exp(-elev * 18.0);
+    col = mix(col, horizon * 0.98, dustBand * (0.12 + 0.10 * uFogBoost));
 
     fragColor = vec4(col, 1.0);
 }
@@ -325,6 +319,9 @@ uniform sampler2D uShadowMap;
 
 uniform vec3 uCamPos;
 uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+uniform vec3 uSkyHorizon;
+uniform vec3 uSkyZenith;
 uniform vec3 uFogColor;
 uniform vec3 uFogSunColor;
 uniform vec3 uRockTintLow;
@@ -344,6 +341,17 @@ float hash21(vec2 p) {
     p = fract(p * vec2(123.34, 456.21));
     p += dot(p, p + 45.32);
     return fract(p.x * p.y);
+}
+
+float detailNoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(
+        mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
+        mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),
+        u.y
+    );
 }
 
 float causticPattern(vec2 p, float t) {
@@ -395,65 +403,89 @@ void main() {
     float metallic = 0.0;
 
     if (isProp) {
-        albedo = toLinear(vColor.rgb);
+        // Natural matte botanical foliage, bark & timber (no plastic metallic sheen!)
+        float leafMicro = 0.88 + 0.24 * detailNoise(vWorldPos.xz * 2.8 + vWorldPos.y * 1.9);
+        albedo = toLinear(vColor.rgb) * leafMicro;
         N = baseN;
-        roughness = 0.68;
-        metallic = 0.12;
+        roughness = 0.86;
+        metallic = 0.0;
     } else {
-        vec2 roadUv = vUv * vec2(1.0, 0.22);
-        vec2 rockUv = vec2((vWorldPos.x * 0.72 + vWorldPos.z * 0.68), vWorldPos.y * 1.15) * 0.055;
+        vec2 roadUv = vUv * vec2(1.25, 0.44);
+        vec2 rockUv = vec2((vWorldPos.x * 0.72 + vWorldPos.z * 0.68), vWorldPos.y * 1.15) * 0.068;
 
-        vec3 roadAlb = toLinear(texture(uRoadAlbedo, roadUv).rgb);
+        // Neutral high-contrast surface grain multiplied by true biome vertex colors
+        vec3 roadTex = texture(uRoadAlbedo, roadUv).rgb;
+        vec3 roadAlb = toLinear(roadTex);
         vec3 roadNrm = texture(uRoadNormal, roadUv).rgb;
         float roadRgh = texture(uRoadRough, roadUv).r;
 
+        // Subtle macro world-space breakup prevents flat/repetitive ground look
+        float macroVar = detailNoise(vWorldPos.xz * 0.075) * 0.65 + detailNoise(vWorldPos.xz * 0.26) * 0.35;
+        float macroTint = 0.86 + 0.28 * macroVar;
+
+        // Crisp worn tire track lines along road surface (vUv.x in 0..1)
+        float rutL = smoothstep(0.11, 0.02, abs(vUv.x - 0.34));
+        float rutR = smoothstep(0.11, 0.02, abs(vUv.x - 0.66));
+        float trackWear = max(rutL, rutR) * (1.0 - rockMask);
+        vec3 roadBase = roadAlb * toLinear(vColor.rgb) * (1.42 * macroTint) * mix(1.0, 0.80, trackWear * 0.55);
+
+        // Stratified rock texture preserving real geological bands & dark crevices
         vec3 rockTexAlb = texture(uRockAlbedo, rockUv).rgb;
-        float rockLum = dot(rockTexAlb, vec3(0.33, 0.34, 0.33));
-        vec3 biomeRock = mix(uRockTintLow, uRockTintHigh, clamp(rockLum * 1.4, 0.0, 1.0));
-        vec3 rockAlb = toLinear(biomeRock) * (0.72 + 0.56 * rockLum);
+        float rockLum = dot(rockTexAlb, vec3(0.30, 0.59, 0.11));
+        vec3 biomeRock = mix(uRockTintLow, uRockTintHigh, clamp(rockLum * 1.35, 0.0, 1.0));
+        vec3 rockAlb = toLinear(biomeRock) * (0.64 + 0.72 * rockLum) * (0.88 + 0.24 * macroVar);
         vec3 rockNrm = texture(uRockNormal, rockUv).rgb;
 
-        vec3 Nroad = perturbNormal(baseN, vWorldPos, roadUv, roadNrm, 1.45);
-        vec3 Nrock = perturbNormal(baseN, vWorldPos, rockUv, rockNrm, 2.35);
+        vec3 Nroad = perturbNormal(baseN, vWorldPos, roadUv, roadNrm, 1.75);
+        vec3 Nrock = perturbNormal(baseN, vWorldPos, rockUv, rockNrm, 2.75);
 
-        albedo = mix(roadAlb * toLinear(vColor.rgb) * 1.72, rockAlb, rockMask);
+        albedo = mix(roadBase, rockAlb, rockMask);
         N = normalize(mix(Nroad, Nrock, rockMask));
-        roughness = mix(roadRgh, 0.88, rockMask);
+        roughness = mix(clamp(roadRgh - trackWear * 0.12, 0.42, 0.96), 0.90, rockMask);
 
-        // Biome dusting on flat upward-facing cliff ledges (sand / moss / snow!)
-        float ledgeDust = smoothstep(0.55, 0.90, baseN.y) * rockMask;
-        albedo = mix(albedo, toLinear(uLedgeDustColor), ledgeDust * 0.48);
+        // Natural moss/sand/grass settling on upward-facing ledges (noise-broken, never flat chalk!)
+        float ledgeDust = smoothstep(0.60, 0.92, baseN.y) * rockMask * (0.45 + 0.55 * macroVar);
+        albedo = mix(albedo, toLinear(uLedgeDustColor) * (0.84 + 0.30 * macroVar), ledgeDust * 0.32);
 
-        // Alpine snow caps on high mountain ridges when uSnowCap > 0
+        // Crisp alpine snow caps on high mountain ridges when uSnowCap > 0
         if (uSnowCap > 0.01) {
-            float snowH = smoothstep(14.0, 29.0, vWorldPos.y);
-            float snowSlope = smoothstep(0.28, 0.72, baseN.y);
+            float snowH = smoothstep(13.0, 28.0, vWorldPos.y);
+            float snowSlope = smoothstep(0.30, 0.70, baseN.y);
             float snowMask = snowH * snowSlope * rockMask * uSnowCap;
-            albedo = mix(albedo, toLinear(vec3(0.92, 0.95, 1.0)), snowMask);
-            roughness = mix(roughness, 0.42, snowMask);
+            albedo = mix(albedo, toLinear(vec3(0.95, 0.97, 1.0)), snowMask);
+            roughness = mix(roughness, 0.46, snowMask);
         }
     }
 
-    // Wet shoreline darkening + lower roughness (specular mud glints near oasis/ocean!)
+    // Wet shoreline darkening + crisp specular mud glints near oasis/ocean!
     float waterDepth = max(uWaterY - vWorldPos.y, 0.0);
     float wetMask = 1.0 - smoothstep(-0.05, 1.05, vWorldPos.y - uWaterY);
     if (!isProp) {
-        albedo *= mix(1.0, 0.48, wetMask);
-        roughness = mix(roughness, 0.18, wetMask);
+        albedo *= mix(1.0, 0.44, wetMask);
+        roughness = mix(roughness, 0.16, wetMask);
     }
 
     float shadow = sampleShadowPCF(uShadowMap, vLightSpacePos, baseN, L);
 
-    vec3 sunRadiance = vec3(3.1, 2.25, 1.45);
+    vec3 sunRadiance = uSunColor * 3.05;
     vec3 direct = cookTorrance(N, V, L, albedo, metallic, roughness, sunRadiance) * shadow;
 
+    // Subtle warm sun translucency for trees & green foliage
+    if (isProp) {
+        float wrap = clamp((dot(baseN, L) + 0.38) / 1.38, 0.0, 1.0);
+        direct += albedo * uSunColor * wrap * 0.24 * shadow;
+    }
+
+    // Natural sky-dome hemisphere ambient (cool sky from above, subtle ground bounce below)
     float hemi = 0.5 + 0.5 * N.y;
-    vec3 ambientSky = mix(uFogColor * 0.30, vec3(0.45, 0.42, 0.40), hemi);
-    vec3 ambient = albedo * ambientSky * (0.72 + 0.28 * shadow);
+    vec3 skyBounce = mix(uSkyHorizon * 0.34, uSkyZenith * 0.58 + vec3(0.28, 0.32, 0.36), hemi);
+    vec3 groundBounce = uSkyHorizon * 0.22 + vec3(0.08, 0.07, 0.06);
+    vec3 ambientSky = mix(groundBounce, skyBounce, hemi);
+    vec3 ambient = albedo * ambientSky * (0.76 + 0.24 * shadow);
 
     vec3 R = reflect(-V, N);
     float fresnel = pow(1.0 - max(dot(N, V), 0.0), 4.0);
-    vec3 envRefl = envSkyColor(R, L, uFogBoost) * fresnel * (1.0 - roughness) * 0.55;
+    vec3 envRefl = envSkyColor(R, L, uSkyHorizon, uSkyZenith) * fresnel * (1.0 - roughness) * 0.42;
 
     vec3 col = ambient + direct + envRefl;
 
@@ -462,21 +494,21 @@ void main() {
         vec2 cuv = vWorldPos.xz * 0.65;
         float c1 = causticPattern(cuv + vec2(uTime * 0.20, uTime * 0.12), uTime);
         float c2 = causticPattern(cuv * 1.48 - vec2(uTime * 0.16, -uTime * 0.22), uTime * 1.18);
-        float caustic = clamp((c1 + c2) * 1.75, 0.0, 1.5);
+        float caustic = clamp((c1 + c2) * 1.65, 0.0, 1.4);
         float fade = smoothstep(0.0, 0.10, waterDepth) * (1.0 - smoothstep(1.3, 3.2, waterDepth));
-        col += vec3(1.55, 1.32, 0.88) * caustic * fade * (0.45 + 0.55 * shadow);
-        col = mix(col, vec3(0.10, 0.16, 0.18), clamp(waterDepth * 0.26, 0.0, 0.48));
+        col += vec3(1.15, 1.32, 1.25) * caustic * fade * (0.45 + 0.55 * shadow);
+        col = mix(col, vec3(0.06, 0.18, 0.22), clamp(waterDepth * 0.26, 0.0, 0.45));
     }
 
-    // Per-biome volumetric height + distance fog with Mie sun scatter
+    // Crystal-clear foreground & midground (zero fog up to 95m!), gentle realistic aerial perspective beyond
     float dist = length(vWorldPos - uCamPos);
-    float heightAtten = exp(-max(vWorldPos.y - uCamPos.y + 3.0, 0.0) * 0.032);
-    float fogFactor = 1.0 - exp(-dist * uFogDensity * (1.0 + 0.85 * uFogBoost) * (0.62 + 0.58 * heightAtten));
-    fogFactor = clamp(fogFactor, 0.0, 0.96);
+    float fogDist = max(dist - 95.0, 0.0);
+    float fogFactor = 1.0 - exp(-fogDist * uFogDensity * (1.0 + 0.35 * uFogBoost));
+    fogFactor = clamp(fogFactor, 0.0, 0.46);
 
     vec3 viewDir = normalize(vWorldPos - uCamPos);
-    float sunScatter = pow(max(dot(viewDir, L), 0.0), 5.5);
-    vec3 fogColor = mix(uFogColor, uFogSunColor, sunScatter * 0.78 + 0.14 * uFogBoost);
+    float sunScatter = pow(max(dot(viewDir, L), 0.0), 8.0);
+    vec3 fogColor = mix(uFogColor, uFogSunColor, sunScatter * 0.38);
     col = mix(col, fogColor, fogFactor);
 
     fragColor = vec4(col, 1.0);
@@ -509,6 +541,8 @@ in vec3 vWorldPos;
 in vec2 vUv;
 uniform vec3 uCamPos;
 uniform vec3 uSunDir;
+uniform vec3 uSkyHorizon;
+uniform vec3 uSkyZenith;
 uniform vec3 uWaterTint;
 uniform vec3 uFogColor;
 uniform float uTime;
@@ -553,26 +587,27 @@ void main() {
 
     float cosTheta = max(dot(N, V), 0.0);
     float fresnel = 0.02 + 0.98 * pow(1.0 - cosTheta, 5.0);
-    fresnel = clamp(fresnel * 1.15 + 0.08, 0.08, 0.92);
+    fresnel = clamp(fresnel * 1.05 + 0.06, 0.06, 0.88);
 
     vec3 R = reflect(-V, N);
-    vec3 reflSky = mix(envSkyColor(R, L, uFogBoost), uFogColor * 1.15, 0.42);
-    float spec = pow(max(dot(R, L), 0.0), 220.0) * 5.2;
+    vec3 reflSky = envSkyColor(R, L, uSkyHorizon, uSkyZenith);
+    float spec = pow(max(dot(R, L), 0.0), 260.0) * 4.5;
 
     float c = caustic(vWorldPos.xz * 0.62 + vec2(uTime * 0.16, -uTime * 0.13), uTime);
-    vec3 causticTint = mix(vec3(1.5, 1.3, 0.85), uFogColor * 1.85, 0.25);
-    vec3 col = mix(uWaterTint, reflSky, fresnel) + causticTint * (c * 0.82) + vec3(2.8, 2.3, 1.5) * spec;
+    vec3 causticTint = mix(vec3(0.95, 1.15, 1.18), uWaterTint * 2.4 + vec3(0.3), 0.35);
+    vec3 col = mix(uWaterTint, reflSky, fresnel) + causticTint * (c * 0.65) + vec3(2.4, 2.3, 2.0) * spec;
 
     float edgeDist = min(vUv.x, 1.0 - vUv.x);
     float edgeFade = smoothstep(0.0, 0.12, edgeDist);
-    float foam = (1.0 - smoothstep(0.04, 0.18, edgeDist)) * (0.4 + 0.6 * sin(vWorldPos.z * 2.1 + uTime * 2.0));
-    col = mix(col, vec3(1.1, 1.04, 0.96), clamp(foam * 0.35, 0.0, 0.35));
+    float foam = (1.0 - smoothstep(0.04, 0.16, edgeDist)) * (0.4 + 0.6 * sin(vWorldPos.z * 2.1 + uTime * 2.0));
+    col = mix(col, vec3(0.96, 0.98, 1.0), clamp(foam * 0.42, 0.0, 0.42));
 
     float dist = length(vWorldPos - uCamPos);
-    float fogFactor = clamp(1.0 - exp(-dist * uFogDensity * (1.0 + 0.85 * uFogBoost)), 0.0, 0.94);
+    float fogDist = max(dist - 105.0, 0.0);
+    float fogFactor = clamp(1.0 - exp(-fogDist * uFogDensity * (1.0 + 0.35 * uFogBoost)), 0.0, 0.42);
     col = mix(col, uFogColor, fogFactor);
 
-    float alpha = clamp(0.32 + fresnel * 0.48 + c * 0.24, 0.0, 0.88) * edgeFade;
+    float alpha = clamp(0.42 + fresnel * 0.44 + c * 0.18, 0.0, 0.90) * edgeFade;
     fragColor = vec4(col, alpha);
 }
 """
@@ -623,6 +658,9 @@ uniform sampler2D uWeatherTex;
 uniform sampler2D uShadowMap;
 uniform vec3 uCamPos;
 uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+uniform vec3 uSkyHorizon;
+uniform vec3 uSkyZenith;
 uniform float uFogDensity;
 uniform float uFogBoost;
 uniform vec3 uFogColor;
@@ -648,7 +686,7 @@ void main() {
     float mat = vColor.a;
     vec3 baseCol = toLinear(vColor.rgb);
 
-    // Triplanar-style weathering sample in vehicle local coordinates so rust wraps seamlessly!
+    // Triplanar-style weathering sample in vehicle local coordinates so patina wraps seamlessly!
     vec2 wUv = vLocalPos.xz * 0.42 + vLocalPos.xy * 0.35;
     vec3 wTex = texture(uWeatherTex, wUv).rgb;
     float rustMask = wTex.r;
@@ -661,7 +699,7 @@ void main() {
         //  baseCol.r > 0.8 & g > 0.4 & b < 0.2 -> Amber turn signal
         //  otherwise -> White reverse lamp
         float isBrake = (baseCol.g < 0.22) ? 1.0 : 0.0;
-        float pulse = mix(1.05, 1.65 + uBrakeGlow * 3.8, isBrake);
+        float pulse = mix(1.05, 1.85 + uBrakeGlow * 4.2, isBrake);
         vec3 col = baseCol * pulse;
         fragColor = vec4(col, 1.0);
         return;
@@ -671,62 +709,65 @@ void main() {
     float roughness = 0.85;
 
     if (mat > 0.80) {
-        // Weathered peeling teal paint + rust patches + lower-body desert dust splatter!
+        // Rich crisp painted bodywork with subtle authentic expedition wear & lower trail dust
         vec3 rustCol = toLinear(vec3(0.36, 0.14, 0.05));
-        float rustAmount = smoothstep(0.45, 0.85, rustMask + (1.0 - smoothstep(0.55, 1.1, vLocalPos.y)) * 0.18);
-        baseCol = mix(baseCol, rustCol, rustAmount * 0.78);
+        float rustAmount = smoothstep(0.55, 0.90, rustMask + (1.0 - smoothstep(0.45, 0.95, vLocalPos.y)) * 0.12);
+        baseCol = mix(baseCol, rustCol, rustAmount * 0.42);
 
-        float lowerDirt = (1.0 - smoothstep(0.28, 0.92, vLocalPos.y)) * (0.45 + 0.55 * dustMask);
-        baseCol = mix(baseCol, toLinear(vec3(0.62, 0.38, 0.21)), lowerDirt * 0.58);
+        float lowerDirt = (1.0 - smoothstep(0.24, 0.72, vLocalPos.y)) * (0.38 + 0.62 * dustMask);
+        baseCol = mix(baseCol, toLinear(vec3(0.54, 0.38, 0.24)), lowerDirt * 0.34);
 
-        metallic = mix(0.62, 0.12, max(rustAmount, lowerDirt * 0.7));
-        roughness = mix(0.26, 0.86, max(rustAmount * 0.85, lowerDirt));
-        roughness = clamp(roughness + (scratch - 0.5) * 0.16, 0.18, 0.92);
+        metallic = mix(0.58, 0.12, max(rustAmount, lowerDirt * 0.6));
+        roughness = mix(0.22, 0.82, max(rustAmount * 0.8, lowerDirt));
+        roughness = clamp(roughness + (scratch - 0.5) * 0.14, 0.16, 0.90);
     } else if (mat > 0.60) {
-        // Scratched weathered chrome / steel bumper / roll cage / wheel rims
-        baseCol = mix(baseCol, toLinear(vec3(0.44, 0.24, 0.12)), rustMask * 0.35);
-        metallic = 0.88 - rustMask * 0.35;
-        roughness = 0.20 + rustMask * 0.38 + (scratch - 0.5) * 0.12;
+        // Crisp brushed steel / chrome bumper / roll cage / wheel rims
+        baseCol = mix(baseCol, toLinear(vec3(0.42, 0.28, 0.16)), rustMask * 0.18);
+        metallic = 0.88 - rustMask * 0.22;
+        roughness = 0.18 + rustMask * 0.28 + (scratch - 0.5) * 0.10;
     } else if (mat > 0.35) {
         // Matte dark interior/louvers/exhaust
-        metallic = 0.45;
-        roughness = 0.62;
+        metallic = 0.38;
+        roughness = 0.64;
     } else {
-        // Dusty rubber tire treads
-        float treadDust = (0.35 + 0.65 * dustMask) * 0.55;
-        baseCol = mix(baseCol, toLinear(vec3(0.48, 0.30, 0.18)), treadDust);
+        // Realistic dark rubber tire treads with subtle trail dust
+        float treadDust = (0.35 + 0.65 * dustMask) * 0.34;
+        baseCol = mix(baseCol, toLinear(vec3(0.42, 0.30, 0.20)), treadDust);
         metallic = 0.0;
-        roughness = 0.90;
+        roughness = 0.88;
     }
 
-    // Wetness sheen when driving through the oasis water!
-    roughness = mix(roughness, roughness * 0.38, uWetness);
+    // Wetness sheen when driving through oasis/coastal water!
+    roughness = mix(roughness, roughness * 0.34, uWetness);
 
-    float shadow = mix(0.38, 1.0, sampleShadowPCF(uShadowMap, vLightSpacePos, N, L));
-    vec3 sunRadiance = vec3(3.15, 2.22, 1.28);
+    float shadow = mix(0.42, 1.0, sampleShadowPCF(uShadowMap, vLightSpacePos, N, L));
+    vec3 sunRadiance = uSunColor * 3.10;
     vec3 direct = cookTorrance(N, V, L, baseCol, metallic, roughness, sunRadiance) * shadow;
 
-    // Sky/Horizon Image-Based Specular Reflection!
+    // Real-biome Sky/Horizon Image-Based Specular Reflection!
     vec3 R = reflect(-V, N);
     vec3 F0 = mix(vec3(0.04), baseCol, metallic);
     vec3 F = fresnelSchlick(max(dot(N, V), 0.0), F0);
-    vec3 envRefl = envSkyColor(R, L, uFogBoost) * F * (1.0 - roughness * 0.72);
+    vec3 envRefl = envSkyColor(R, L, uSkyHorizon, uSkyZenith) * F * (1.0 - roughness * 0.68);
 
-    // Hemisphere ambient occlusion (darker under the car & chassis)
-    float bodyAO = smoothstep(0.08, 0.95, vLocalPos.y);
+    // Hemisphere ambient occlusion (darker under the car & chassis, cool natural sky bounce above)
+    float bodyAO = smoothstep(0.08, 0.92, vLocalPos.y);
     float hemi = 0.5 + 0.5 * N.y;
-    vec3 amb = mix(vec3(0.24, 0.11, 0.06), vec3(0.48, 0.42, 0.38), hemi) * (0.45 + 0.55 * bodyAO);
-    vec3 col = baseCol * amb * (1.0 - metallic * 0.55) + direct + envRefl * (0.55 + 0.45 * bodyAO);
+    vec3 skyAmb = uSkyZenith * 0.52 + vec3(0.28, 0.32, 0.36);
+    vec3 groundAmb = uSkyHorizon * 0.20 + vec3(0.09, 0.08, 0.07);
+    vec3 amb = mix(groundAmb, skyAmb, hemi) * (0.48 + 0.52 * bodyAO);
+    vec3 col = baseCol * amb * (1.0 - metallic * 0.45) + direct + envRefl * (0.58 + 0.42 * bodyAO);
 
-    // Subtle rim light from sunset dust haze
-    float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0) * max(dot(-V, L) * 0.5 + 0.5, 0.0);
-    col += vec3(1.15, 0.72, 0.32) * rim * 0.25;
+    // Crisp rim separation light
+    float rim = pow(1.0 - max(dot(N, V), 0.0), 3.2) * max(dot(-V, L) * 0.5 + 0.5, 0.0);
+    col += uSunColor * rim * 0.16;
 
     float dist = length(vWorldPos - uCamPos);
-    float fogFactor = clamp(1.0 - exp(-dist * uFogDensity * (1.0 + 0.78 * uFogBoost)), 0.0, 0.94);
+    float fogDist = max(dist - 115.0, 0.0);
+    float fogFactor = clamp(1.0 - exp(-fogDist * uFogDensity * (1.0 + 0.30 * uFogBoost)), 0.0, 0.36);
     vec3 viewDir = normalize(vWorldPos - uCamPos);
-    float sunScatter = pow(max(dot(viewDir, L), 0.0), 6.0);
-    vec3 fogColor = mix(uFogColor, uFogSunColor, sunScatter * 0.75);
+    float sunScatter = pow(max(dot(viewDir, L), 0.0), 8.0);
+    vec3 fogColor = mix(uFogColor, uFogSunColor, sunScatter * 0.32);
     col = mix(col, fogColor, fogFactor);
 
     fragColor = vec4(col, 1.0);
@@ -827,7 +868,8 @@ void main() {
     col = mix(col * weave, toLinear(vec3(0.32, 0.16, 0.09)), dirt);
 
     float dist = length(vWorldPos - uCamPos);
-    float fogFactor = clamp(1.0 - exp(-dist * uFogDensity * (1.0 + 0.72 * uFogBoost)), 0.0, 0.90);
+    float fogDist = max(dist - 115.0, 0.0);
+    float fogFactor = clamp(1.0 - exp(-fogDist * uFogDensity * (1.0 + 0.30 * uFogBoost)), 0.0, 0.36);
     col = mix(col, uFogColor, fogFactor);
 
     fragColor = vec4(col, 1.0);
@@ -871,19 +913,19 @@ void main() {
     if (d > 1.0) discard;
     float soft = pow(1.0 - d, 2.2);
 
-    // Subtle directional forward sun scattering inside dust plumes
+    // Subtle directional forward sun scattering inside dust plumes (no hazy washout)
     vec3 V = normalize(vWorldPos - uCamPos);
-    float forwardScatter = pow(max(dot(V, normalize(uSunDir)), 0.0), 4.0);
-    vec3 col = vColor.rgb + vec3(0.45, 0.28, 0.10) * forwardScatter * 0.55;
+    float forwardScatter = pow(max(dot(V, normalize(uSunDir)), 0.0), 6.0);
+    vec3 col = vColor.rgb + vec3(0.28, 0.22, 0.12) * forwardScatter * 0.20;
     fragColor = vec4(col, vColor.a * soft);
 }
 """
 
     /**
      * 7. Full-Screen Cinematic Post-Process Pass:
-     *    - Soft thresholded bloom around sun, god rays, water sparkles & nitro/taillights
-     *    - ACES Filmic Tone Mapping + linear-to-sRGB gamma correction
-     *    - Subtle lens warm-dust vignette & nitro speed blur hint
+     *    - High-threshold HDR bloom ONLY on true emissives/sparkles (zero haze on sky/sand/snow!)
+     *    - Subtle micro-clarity unsharp mask for razor-sharp terrain, rocks, trees & plate detail
+     *    - ACES Filmic Tone Mapping + natural vibrance boost + linear-to-sRGB gamma
      */
     const val POST_VERT = """#version 300 es
 precision highp float;
@@ -913,9 +955,10 @@ vec3 sampleBloom(vec2 uv) {
         vec2( 4.0,  3.0), vec2(-4.0,  3.0), vec2( 4.0, -3.0), vec2(-4.0, -3.0)
     );
     for (int i = 0; i < 8; i++) {
-        vec3 s = texture(uSceneTex, uv + offsets[i] * uTexelSize * 1.8).rgb;
+        vec3 s = texture(uSceneTex, uv + offsets[i] * uTexelSize * 1.5).rgb;
         float lum = dot(s, vec3(0.2126, 0.7152, 0.0722));
-        float weight = smoothstep(0.85, 2.2, lum);
+        // Only bloom true HDR lights, sun disc, taillights, nitro flames & sparkling diamonds!
+        float weight = smoothstep(1.55, 3.4, lum);
         sum += s * weight;
     }
     return sum / 8.0;
@@ -925,7 +968,7 @@ void main() {
     // Subtle radial speed chromatic shift only when boosting hard
     vec2 centered = vUv - vec2(0.5);
     float rDist = length(centered);
-    float ca = uBoostAmt * rDist * 0.0045;
+    float ca = uBoostAmt * rDist * 0.0038;
     vec3 col;
     if (ca > 0.0002) {
         col.r = texture(uSceneTex, vUv + centered * ca).r;
@@ -935,18 +978,32 @@ void main() {
         col = texture(uSceneTex, vUv).rgb;
     }
 
-    vec3 bloom = sampleBloom(vUv);
-    col += bloom * (0.42 + 0.16 * uBoostAmt);
+    // Crisp unsharp-mask micro-clarity filter so foliage, rocks, ruts & plates pop sharply!
+    vec3 blur4 = (
+        texture(uSceneTex, vUv + vec2( uTexelSize.x, 0.0)).rgb +
+        texture(uSceneTex, vUv + vec2(-uTexelSize.x, 0.0)).rgb +
+        texture(uSceneTex, vUv + vec2(0.0,  uTexelSize.y)).rgb +
+        texture(uSceneTex, vUv + vec2(0.0, -uTexelSize.y)).rgb
+    ) * 0.25;
+    col = max(col + (col - blur4) * 0.26, vec3(0.0));
 
-    // Slight cinematic exposure + ACES Filmic curve
-    col *= 1.08;
+    // Restrained crisp HDR bloom
+    vec3 bloom = sampleBloom(vUv);
+    col += bloom * (0.15 + 0.12 * uBoostAmt);
+
+    // Clean daylight exposure + ACES Filmic curve
+    col *= 1.06;
     col = acesToneMap(col);
 
-    // Very subtle warm cinema vignette
-    float vig = 1.0 - smoothstep(0.52, 1.18, rDist * (1.0 + uSpeedNorm * 0.12));
-    col *= mix(0.76, 1.0, vig);
+    // Subtle natural vibrance boost so real greens, blues, ochres & reds feel crisp and alive
+    float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+    col = clamp(mix(vec3(luma), col, 1.16), 0.0, 1.0);
 
-    // Slight desert color grading warmth in highlights + contrast polish
+    // Light subtle cinema vignette (keeps bright clear edges)
+    float vig = 1.0 - smoothstep(0.58, 1.24, rDist * (1.0 + uSpeedNorm * 0.08));
+    col *= mix(0.88, 1.0, vig);
+
+    // Linear-to-sRGB gamma correction
     col = pow(max(col, vec3(0.0)), vec3(1.0 / 2.2));
     fragColor = vec4(col, 1.0);
 }
@@ -1007,13 +1064,14 @@ void main() {
     vec3 albedo = toLinear(texture(uPlateTex, vUv).rgb);
     float shadow = mix(0.62, 1.0, sampleShadowPCF(uShadowMap, vLightSpacePos, N, L));
 
-    // Slight fill light so 2234-A-9 stays crisp and legible even in shadow
-    vec3 direct = cookTorrance(N, V, L, albedo, 0.10, 0.44, vec3(2.4, 1.85, 1.2)) * shadow;
-    vec3 amb = albedo * vec3(0.58, 0.50, 0.44);
+    // Crisp daylight fill so 2234-A-9 stays sharp and legible in every biome
+    vec3 direct = cookTorrance(N, V, L, albedo, 0.10, 0.42, vec3(2.4, 2.3, 2.1)) * shadow;
+    vec3 amb = albedo * vec3(0.56, 0.56, 0.54);
     vec3 col = amb + direct;
 
     float dist = length(vWorldPos - uCamPos);
-    float fogFactor = clamp(1.0 - exp(-dist * uFogDensity * (1.0 + 0.65 * uFogBoost)), 0.0, 0.90);
+    float fogDist = max(dist - 120.0, 0.0);
+    float fogFactor = clamp(1.0 - exp(-fogDist * uFogDensity * (1.0 + 0.25 * uFogBoost)), 0.0, 0.32);
     col = mix(col, uFogColor, fogFactor);
 
     fragColor = vec4(col, 1.0);
@@ -1049,6 +1107,8 @@ in vec3 vWorldNormal;
 
 uniform vec3 uCamPos;
 uniform vec3 uSunDir;
+uniform vec3 uSkyHorizon;
+uniform vec3 uSkyZenith;
 uniform vec3 uGemColor;
 uniform float uGlow;
 uniform float uTime;
@@ -1075,19 +1135,19 @@ void main() {
     float fillSpec = pow(max(dot(N, normalize(vec3(-L.x, 0.75, -L.z) + V)), 0.0), 38.0);
 
     vec3 R = reflect(-V, N);
-    vec3 envRefl = envSkyColor(R, L, uFogBoost) * (0.45 + 0.95 * fresnel);
+    vec3 envRefl = envSkyColor(R, L, uSkyHorizon, uSkyZenith) * (0.45 + 0.95 * fresnel);
 
-    // Subtle internal shimmer & pulsing HDR radiance so rarer gems trigger gorgeous bloom!
+    // Crisp internal shimmer & pulsing HDR radiance so rarer gems sparkle clearly!
     float shimmer = 0.85 + 0.25 * sin(uTime * 5.2 + vWorldPos.x * 2.1 + vWorldPos.z * 1.7);
     float coreLight = 0.55 + 0.70 * max(dot(N, L), 0.0);
     vec3 col = baseCol * coreLight * (1.05 + uGlow * 0.62) * shimmer;
     col += mix(baseCol, vec3(1.0), 0.68) * (spec * 3.8 + fillSpec * 1.15);
     col += envRefl * mix(baseCol, vec3(1.0), 0.45) * 0.82;
-    // Bright crisp rim halo for high visibility against sunlit desert & canyon walls
     col += mix(baseCol, vec3(1.0), 0.50) * fresnel * (0.85 + uGlow * 0.70);
 
     float dist = length(vWorldPos - uCamPos);
-    float fogFactor = clamp(1.0 - exp(-dist * uFogDensity * 0.55 * (1.0 + 0.5 * uFogBoost)), 0.0, 0.76);
+    float fogDist = max(dist - 125.0, 0.0);
+    float fogFactor = clamp(1.0 - exp(-fogDist * uFogDensity * 0.5 * (1.0 + 0.25 * uFogBoost)), 0.0, 0.28);
     col = mix(col, uFogColor, fogFactor);
 
     fragColor = vec4(col, 1.0);

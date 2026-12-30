@@ -137,19 +137,21 @@ object ProceduralTextures {
                 val h = plateBevel * 0.72f + grit * 0.16f + fineSand * 0.06f - rutMask * (0.14f - tread * 0.03f)
                 heights[y * size + x] = h
 
-                // Albedo color: warm golden terracotta clay + darker cracks + compacted dust ruts
-                var r = (0.76f * plateTone + (grit - 0.5f) * 0.14f) * MathUtil.lerp(0.36f, 1.04f, crack1) * MathUtil.lerp(0.76f, 1.0f, crack2)
-                var g = (0.49f * plateTone + (grit - 0.5f) * 0.11f) * MathUtil.lerp(0.30f, 1.02f, crack1) * MathUtil.lerp(0.74f, 1.0f, crack2)
-                var b = (0.27f * plateTone + (grit - 0.5f) * 0.08f) * MathUtil.lerp(0.24f, 1.0f, crack1) * MathUtil.lerp(0.70f, 1.0f, crack2)
+                // Neutral high-contrast albedo so biome vertex colors stay 100% authentic (no orange washout!)
+                val baseVal = (0.86f * plateTone + (grit - 0.5f) * 0.20f) *
+                    MathUtil.lerp(0.32f, 1.04f, crack1) * MathUtil.lerp(0.70f, 1.0f, crack2)
+                var r = baseVal * 1.01f
+                var g = baseVal * 1.00f
+                var b = baseVal * 0.98f
 
-                // Darken tire ruts slightly and highlight fine dust ridges
-                r = MathUtil.lerp(r, r * 0.80f, rutMask * 0.6f)
-                g = MathUtil.lerp(g, g * 0.79f, rutMask * 0.6f)
-                b = MathUtil.lerp(b, b * 0.78f, rutMask * 0.6f)
+                // Darken compacted tire ruts slightly for realistic driven-on road definition
+                r = MathUtil.lerp(r, r * 0.78f, rutMask * 0.65f)
+                g = MathUtil.lerp(g, g * 0.78f, rutMask * 0.65f)
+                b = MathUtil.lerp(b, b * 0.79f, rutMask * 0.65f)
 
-                // Micro pebbles
-                if (fineSand > 0.88f && crack1 > 0.35f) {
-                    val pebble = 0.72f + (fineSand - 0.88f) * 1.4f
+                // Crisp micro pebbles with bright tops & dark crevices
+                if (fineSand > 0.85f && crack1 > 0.30f) {
+                    val pebble = if (fineSand > 0.93f) 1.12f else 0.66f
                     r *= pebble; g *= pebble; b *= pebble
                 }
 
@@ -159,8 +161,8 @@ object ProceduralTextures {
                 albedo[idx + 2] = (MathUtil.clamp(b, 0f, 1f) * 255).toInt().toByte()
                 albedo[idx + 3] = 255.toByte()
 
-                // Roughness: hard baked clay plates slightly lower (~0.62), cracks very rough (0.95), ruts compacted (0.52)
-                val rg = MathUtil.clamp(MathUtil.lerp(0.96f, 0.64f, crack1) - rutMask * 0.14f + (grit - 0.5f) * 0.16f, 0.35f, 0.98f)
+                // Roughness: hard packed plates slightly smoother (~0.60), cracks matte (0.96), ruts compacted (0.48)
+                val rg = MathUtil.clamp(MathUtil.lerp(0.96f, 0.62f, crack1) - rutMask * 0.14f + (grit - 0.5f) * 0.16f, 0.35f, 0.98f)
                 val rgB = (rg * 255).toInt().toByte()
                 rough[idx] = rgB; rough[idx + 1] = rgB; rough[idx + 2] = rgB; rough[idx + 3] = 255.toByte()
             }
@@ -168,7 +170,7 @@ object ProceduralTextures {
 
         return RoadTextures(
             albedo = uploadRGBA(size, size, albedo, isSrgb = false),
-            normal = uploadRGBA(size, size, heightsToNormals(size, heights, 7.2f), isSrgb = false),
+            normal = uploadRGBA(size, size, heightsToNormals(size, heights, 8.8f), isSrgb = false),
             roughness = uploadRGBA(size, size, rough, isSrgb = false)
         )
     }
@@ -224,7 +226,7 @@ object ProceduralTextures {
 
         return RockTextures(
             albedo = uploadRGBA(size, size, albedo, isSrgb = false),
-            normal = uploadRGBA(size, size, heightsToNormals(size, heights, 8.5f), isSrgb = false)
+            normal = uploadRGBA(size, size, heightsToNormals(size, heights, 10.0f), isSrgb = false)
         )
     }
 
@@ -388,7 +390,7 @@ object ProceduralTextures {
         if (exts.contains("GL_EXT_texture_filter_anisotropic")) {
             val maxAniso = FloatArray(1)
             GLES30.glGetFloatv(0x84FF /* GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT */, maxAniso, 0)
-            val aniso = min(8f, maxAniso[0].coerceAtLeast(1f))
+            val aniso = min(16f, maxAniso[0].coerceAtLeast(1f))
             GLES30.glTexParameterf(GLES30.GL_TEXTURE_2D, 0x84FE /* GL_TEXTURE_MAX_ANISOTROPY_EXT */, aniso)
         }
         return tex[0]

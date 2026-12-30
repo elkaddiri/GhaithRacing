@@ -66,14 +66,14 @@ class ParticleSystem(private val maxParticles: Int = 520) {
         vx[i] = (rng.nextFloat() - 0.5f) * 2.2f
         vy[i] = 1.1f + rng.nextFloat() * 2.0f * intensity
         vz[i] = (rng.nextFloat() - 0.5f) * 2.2f
-        val l = 0.65f + rng.nextFloat() * 0.55f
+        val l = 0.52f + rng.nextFloat() * 0.42f
         life[i] = l
         maxLife[i] = l
-        size[i] = 2.6f + rng.nextFloat() * 3.4f * intensity
+        size[i] = 2.0f + rng.nextFloat() * 2.5f * intensity
         cr[i] = dustR
         cg[i] = dustG
         cb[i] = dustB
-        ca[i] = 0.36f * intensity
+        ca[i] = 0.20f * intensity
     }
 
     fun emitWaterSplash(x: Float, y: Float, z: Float, intensity: Float) {
