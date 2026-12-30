@@ -32,7 +32,9 @@ enum class TrackType(
     val waterTint: FloatArray,
     val dustColor: FloatArray,
     val ledgeDustColor: FloatArray,
-    val sunColor: FloatArray = floatArrayOf(1.0f, 0.96f, 0.88f)
+    val sunColor: FloatArray = floatArrayOf(1.0f, 0.96f, 0.88f),
+    val isOpenWorld: Boolean = false,
+    val offTrackMargin: Float = 5.5f
 ) {
     CANYON(
         id = "canyon",
@@ -57,7 +59,9 @@ enum class TrackType(
         waterTint = floatArrayOf(0.06f, 0.26f, 0.26f),
         dustColor = floatArrayOf(0.78f, 0.54f, 0.34f),
         ledgeDustColor = floatArrayOf(0.76f, 0.48f, 0.28f),
-        sunColor = floatArrayOf(1.0f, 0.93f, 0.80f)
+        sunColor = floatArrayOf(1.0f, 0.93f, 0.80f),
+        isOpenWorld = false,
+        offTrackMargin = 6.5f
     ),
     MOUNTAINS(
         id = "mountains",
@@ -82,7 +86,9 @@ enum class TrackType(
         waterTint = floatArrayOf(0.05f, 0.24f, 0.36f),
         dustColor = floatArrayOf(0.70f, 0.68f, 0.64f),
         ledgeDustColor = floatArrayOf(0.92f, 0.95f, 0.99f),
-        sunColor = floatArrayOf(1.0f, 0.98f, 0.95f)
+        sunColor = floatArrayOf(1.0f, 0.98f, 0.95f),
+        isOpenWorld = false,
+        offTrackMargin = 6.5f
     ),
     DESERT(
         id = "desert",
@@ -107,7 +113,9 @@ enum class TrackType(
         waterTint = floatArrayOf(0.06f, 0.32f, 0.30f),
         dustColor = floatArrayOf(0.88f, 0.70f, 0.42f),
         ledgeDustColor = floatArrayOf(0.92f, 0.72f, 0.42f),
-        sunColor = floatArrayOf(1.0f, 0.95f, 0.82f)
+        sunColor = floatArrayOf(1.0f, 0.95f, 0.82f),
+        isOpenWorld = true,
+        offTrackMargin = 580f
     ),
     OFFROAD(
         id = "offroad",
@@ -132,7 +140,9 @@ enum class TrackType(
         waterTint = floatArrayOf(0.10f, 0.22f, 0.16f),
         dustColor = floatArrayOf(0.52f, 0.38f, 0.24f),
         ledgeDustColor = floatArrayOf(0.26f, 0.44f, 0.16f),
-        sunColor = floatArrayOf(1.0f, 0.97f, 0.90f)
+        sunColor = floatArrayOf(1.0f, 0.97f, 0.90f),
+        isOpenWorld = false,
+        offTrackMargin = 20f
     ),
     COASTAL(
         id = "coastal",
@@ -157,7 +167,9 @@ enum class TrackType(
         waterTint = floatArrayOf(0.02f, 0.28f, 0.42f),
         dustColor = floatArrayOf(0.82f, 0.74f, 0.58f),
         ledgeDustColor = floatArrayOf(0.32f, 0.48f, 0.20f),
-        sunColor = floatArrayOf(1.0f, 0.98f, 0.94f)
+        sunColor = floatArrayOf(1.0f, 0.98f, 0.94f),
+        isOpenWorld = false,
+        offTrackMargin = 24f
     ),
     SAVANNA(
         id = "savanna",
@@ -182,7 +194,9 @@ enum class TrackType(
         waterTint = floatArrayOf(0.06f, 0.28f, 0.22f),
         dustColor = floatArrayOf(0.74f, 0.58f, 0.34f),
         ledgeDustColor = floatArrayOf(0.38f, 0.54f, 0.18f),
-        sunColor = floatArrayOf(1.0f, 0.96f, 0.86f)
+        sunColor = floatArrayOf(1.0f, 0.96f, 0.86f),
+        isOpenWorld = true,
+        offTrackMargin = 620f
     ),
     OPEN_ERG(
         id = "open_erg",
@@ -207,7 +221,9 @@ enum class TrackType(
         waterTint = floatArrayOf(0.06f, 0.28f, 0.26f),
         dustColor = floatArrayOf(0.90f, 0.68f, 0.36f),
         ledgeDustColor = floatArrayOf(0.92f, 0.66f, 0.32f),
-        sunColor = floatArrayOf(1.0f, 0.93f, 0.78f)
+        sunColor = floatArrayOf(1.0f, 0.93f, 0.78f),
+        isOpenWorld = true,
+        offTrackMargin = 620f
     ),
     OASIS_VALLEY(
         id = "oasis",
@@ -232,7 +248,9 @@ enum class TrackType(
         waterTint = floatArrayOf(0.03f, 0.34f, 0.36f),
         dustColor = floatArrayOf(0.82f, 0.70f, 0.46f),
         ledgeDustColor = floatArrayOf(0.24f, 0.50f, 0.16f),
-        sunColor = floatArrayOf(1.0f, 0.96f, 0.88f)
+        sunColor = floatArrayOf(1.0f, 0.96f, 0.88f),
+        isOpenWorld = true,
+        offTrackMargin = 540f
     ),
     FOREST(
         id = "forest",
@@ -257,7 +275,9 @@ enum class TrackType(
         waterTint = floatArrayOf(0.04f, 0.24f, 0.22f),
         dustColor = floatArrayOf(0.48f, 0.38f, 0.26f),
         ledgeDustColor = floatArrayOf(0.16f, 0.40f, 0.12f),
-        sunColor = floatArrayOf(0.96f, 0.99f, 0.92f)
+        sunColor = floatArrayOf(0.96f, 0.99f, 0.92f),
+        isOpenWorld = false,
+        offTrackMargin = 18f
     ),
     VOLCANIC(
         id = "volcanic",
@@ -282,7 +302,9 @@ enum class TrackType(
         waterTint = floatArrayOf(0.68f, 0.18f, 0.04f),
         dustColor = floatArrayOf(0.34f, 0.28f, 0.24f),
         ledgeDustColor = floatArrayOf(0.78f, 0.26f, 0.08f),
-        sunColor = floatArrayOf(1.0f, 0.72f, 0.48f)
+        sunColor = floatArrayOf(1.0f, 0.72f, 0.48f),
+        isOpenWorld = false,
+        offTrackMargin = 6.5f
     );
 
     fun next(): TrackType {
@@ -565,5 +587,83 @@ class DesertTrack(val type: TrackType = TrackType.CANYON, val segmentCount: Int 
             getGroundHeight(s, lateral),
             sample.center.z + sample.right.z * lateral
         )
+    }
+
+    /**
+     * Finds the closest track sample to any world (x, z) coordinate in 360° free roam.
+     * Fast O(N) scan over 360 points (< 0.005ms/frame).
+     */
+    fun findNearestSample(x: Float, z: Float): TrackSample {
+        var bestIdx = 0
+        var bestDist2 = Float.MAX_VALUE
+        for (i in 0 until segmentCount) {
+            val c = samples[i].center
+            val dx = x - c.x
+            val dz = z - c.z
+            val d2 = dx * dx + dz * dz
+            if (d2 < bestDist2) {
+                bestDist2 = d2
+                bestIdx = i
+            }
+        }
+        return samples[bestIdx]
+    }
+
+    /**
+     * Signed lateral offset from the given track sample centerline (+ = screen-right).
+     */
+    fun signedLateral(sample: TrackSample, x: Float, z: Float): Float {
+        return (x - sample.center.x) * sample.right.x + (z - sample.center.z) * sample.right.z
+    }
+
+    /**
+     * Seamless continuous rolling dunes / plains height across the entire 1.5km x 1.5km open basin.
+     */
+    fun getOpenFloorHeight(x: Float, z: Float): Float {
+        return when (type) {
+            TrackType.SAVANNA -> {
+                val swell = sin(x * 0.008f) * cos(z * 0.009f) * 2.2f
+                val bump = (MathUtil.fbm(x * 0.015f, z * 0.015f, 3) - 0.5f) * 4.5f
+                swell + bump - 1.2f
+            }
+            TrackType.OPEN_ERG -> {
+                val wave1 = sin(x * 0.014f + z * 0.009f) * 5.2f
+                val wave2 = cos(z * 0.018f - x * 0.006f) * 3.4f
+                val ridge = (MathUtil.ridgedNoise(x * 0.007f, z * 0.007f, 3) - 0.35f) * 6.5f
+                wave1 + wave2 + ridge + 0.5f
+            }
+            TrackType.DESERT -> {
+                val wave1 = sin(x * 0.016f - z * 0.008f) * 4.4f
+                val wave2 = cos(z * 0.015f + x * 0.007f) * 2.8f
+                val ridge = (MathUtil.fbm(x * 0.011f, z * 0.011f, 3) - 0.4f) * 6.0f
+                wave1 + wave2 + ridge + 0.2f
+            }
+            TrackType.OASIS_VALLEY -> {
+                val wave = sin(x * 0.012f) * cos(z * 0.011f) * 2.4f
+                val bump = (MathUtil.fbm(x * 0.013f, z * 0.013f, 3) - 0.5f) * 5.5f
+                wave + bump - 0.8f
+            }
+            else -> 0f
+        }
+    }
+
+    /**
+     * Exact unified 3D ground height used by both the open-world terrain mesh and the vehicle suspension
+     * so tires stay solidly grounded whether on the track road or roaming freely anywhere off-track.
+     */
+    fun getWorldGroundHeight(x: Float, z: Float, nearestHint: TrackSample? = null): Float {
+        val ns = nearestHint ?: findNearestSample(x, z)
+        val lat = signedLateral(ns, x, z)
+        val absLat = abs(lat)
+        if (!type.isOpenWorld) {
+            return getGroundHeight(ns.s, lat)
+        }
+        val floorH = getOpenFloorHeight(x, z)
+        if (absLat <= ns.halfWidth + 2.5f) {
+            return getGroundHeight(ns.s, lat)
+        }
+        val roadShoulderH = getGroundHeight(ns.s, lat.coerceIn(-(ns.halfWidth + 2.5f), ns.halfWidth + 2.5f))
+        val blend = MathUtil.smoothstep(ns.halfWidth + 2.5f, ns.halfWidth + 46f, absLat)
+        return MathUtil.lerp(roadShoulderH, floorH, blend)
     }
 }

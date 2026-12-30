@@ -501,10 +501,18 @@ object MeshBuilder {
                         }
                     }
 
-                    val pA0 = Vec3(s0.center.x + s0.right.x * l0A, cliffH(s0.s, l0A, k), s0.center.z + s0.right.z * l0A)
-                    val pB0 = Vec3(s0.center.x + s0.right.x * l0B, cliffH(s0.s, l0B, k + 1), s0.center.z + s0.right.z * l0B)
-                    val pA1 = Vec3(s1.center.x + s1.right.x * l1A, cliffH(s1.s, l1A, k), s1.center.z + s1.right.z * l1A)
-                    val pB1 = Vec3(s1.center.x + s1.right.x * l1B, cliffH(s1.s, l1B, k + 1), s1.center.z + s1.right.z * l1B)
+                    val pA0x = s0.center.x + s0.right.x * l0A; val pA0z = s0.center.z + s0.right.z * l0A
+                    val pB0x = s0.center.x + s0.right.x * l0B; val pB0z = s0.center.z + s0.right.z * l0B
+                    val pA1x = s1.center.x + s1.right.x * l1A; val pA1z = s1.center.z + s1.right.z * l1A
+                    val pB1x = s1.center.x + s1.right.x * l1B; val pB1z = s1.center.z + s1.right.z * l1B
+
+                    fun yAt(sVal: Float, lat: Float, wx: Float, wz: Float, ring: Int): Float =
+                        if (track.type.isOpenWorld) track.getWorldGroundHeight(wx, wz) else cliffH(sVal, lat, ring)
+
+                    val pA0 = Vec3(pA0x, yAt(s0.s, l0A, pA0x, pA0z, k), pA0z)
+                    val pB0 = Vec3(pB0x, yAt(s0.s, l0B, pB0x, pB0z, k + 1), pB0z)
+                    val pA1 = Vec3(pA1x, yAt(s1.s, l1A, pA1x, pA1z, k), pA1z)
+                    val pB1 = Vec3(pB1x, yAt(s1.s, l1B, pB1x, pB1z, k + 1), pB1z)
 
                     val cA = if (track.type == TrackType.COASTAL && side > 0) roadColEdge else if (k == 0) roadColEdge else if (k == 1) cliffColLow else cliffColHigh
                     val cB = if (track.type == TrackType.COASTAL && side > 0) roadColEdge else cliffColHigh
@@ -513,6 +521,46 @@ object MeshBuilder {
                     } else {
                         pushTerrainQuad(pB0, pB1, pA0, pA1, (k + 1) * 0.6f to v0, (k + 1) * 0.6f to v1, k * 0.6f to v0, k * 0.6f to v1, cB, cA)
                     }
+                }
+            }
+        }
+
+        // Seamless continuous 1.5km x 1.5km open-world terrain basin for free-roam desert, savanna & oasis!
+        if (track.type.isOpenWorld) {
+            val gridN = 48
+            val halfSpan = 740f
+            val stepG = (halfSpan * 2f) / gridN
+            val gx = FloatArray(gridN + 1) { -halfSpan + it * stepG }
+            val gy = Array(gridN + 1) { FloatArray(gridN + 1) }
+            for (iz in 0..gridN) {
+                val wz = gx[iz]
+                for (ix in 0..gridN) {
+                    val wx = gx[ix]
+                    val ns = track.findNearestSample(wx, wz)
+                    val absLat = abs(track.signedLateral(ns, wx, wz))
+                    val rawH = track.getOpenFloorHeight(wx, wz)
+                    // Gently tuck the outer floor beneath the road corridor so zero z-fighting occurs
+                    val roadClear = MathUtil.smoothstep(ns.halfWidth + 22f, ns.halfWidth + 68f, absLat)
+                    gy[iz][ix] = MathUtil.lerp(rawH - 3.6f, rawH, roadClear)
+                }
+            }
+            val cLow = track.type.cliffColLow
+            val cHigh = track.type.cliffColHigh
+            for (iz in 0 until gridN) {
+                val z0 = gx[iz]; val z1 = gx[iz + 1]
+                for (ix in 0 until gridN) {
+                    val x0 = gx[ix]; val x1 = gx[ix + 1]
+                    val p00 = Vec3(x0, gy[iz][ix], z0)
+                    val p10 = Vec3(x1, gy[iz][ix + 1], z0)
+                    val p01 = Vec3(x0, gy[iz + 1][ix], z1)
+                    val p11 = Vec3(x1, gy[iz + 1][ix + 1], z1)
+                    val u0 = ix * 0.45f; val u1 = (ix + 1) * 0.45f
+                    val v0g = iz * 0.45f; val v1g = (iz + 1) * 0.45f
+                    pushTerrainQuad(
+                        p00, p10, p01, p11,
+                        u0 to v0g, u1 to v0g, u0 to v1g, u1 to v1g,
+                        cLow, cHigh
+                    )
                 }
             }
         }
@@ -638,6 +686,50 @@ object MeshBuilder {
 
         // Rustic weathered steel/timber Start-Finish Gantry Arch right at segment 0!
         addStartFinishArch(out, track)
+
+        // Scatter natural open-world trees, palms, rocks & scrub across the vast interior & outer dunes
+        if (track.type.isOpenWorld) {
+            val openRng = Random(9181 + track.type.ordinal * 113)
+            val propCount = when (track.type) {
+                TrackType.SAVANNA -> 92
+                TrackType.OASIS_VALLEY -> 76
+                else -> 58
+            }
+            for (k in 0 until propCount) {
+                val wx = (openRng.nextFloat() - 0.5f) * 1080f
+                val wz = (openRng.nextFloat() - 0.5f) * 1080f
+                val ns = track.findNearestSample(wx, wz)
+                val absLat = abs(track.signedLateral(ns, wx, wz))
+                if (absLat < ns.halfWidth + 22f) continue
+                val wy = track.getWorldGroundHeight(wx, wz, ns)
+                when (track.type) {
+                    TrackType.SAVANNA -> {
+                        val pick = openRng.nextFloat()
+                        when {
+                            pick < 0.34f -> addAcaciaTree(out, wx, wy, wz, 4.2f + openRng.nextFloat() * 2.8f, openRng)
+                            pick < 0.78f -> addScrubBush(out, wx, wy, wz, 0.75f + openRng.nextFloat() * 0.95f, track.type, openRng)
+                            else -> addBoulder(out, wx, wy + 0.35f, wz, 1.0f + openRng.nextFloat() * 2.2f, openRng)
+                        }
+                    }
+                    TrackType.OASIS_VALLEY -> {
+                        val pick = openRng.nextFloat()
+                        when {
+                            pick < 0.42f -> addPalmTree(out, wx, wy, wz, 5.2f + openRng.nextFloat() * 2.8f, openRng)
+                            pick < 0.76f -> addScrubBush(out, wx, wy, wz, 0.65f + openRng.nextFloat() * 0.85f, track.type, openRng)
+                            else -> addBoulder(out, wx, wy + 0.3f, wz, 0.9f + openRng.nextFloat() * 2.0f, openRng)
+                        }
+                    }
+                    else -> { // DESERT / OPEN_ERG
+                        val pick = openRng.nextFloat()
+                        when {
+                            pick < 0.22f -> addPalmTree(out, wx, wy, wz, 4.8f + openRng.nextFloat() * 2.4f, openRng)
+                            pick < 0.58f -> addBoulder(out, wx, wy + 0.3f, wz, 0.9f + openRng.nextFloat() * 2.6f, openRng)
+                            else -> addScrubBush(out, wx, wy, wz, 0.55f + openRng.nextFloat() * 0.7f, track.type, openRng)
+                        }
+                    }
+                }
+            }
+        }
 
         return uploadInterleaved(out.toArray(), 12, listOf(3, 3, 2, 4))
     }

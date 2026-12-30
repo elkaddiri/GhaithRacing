@@ -123,6 +123,7 @@ class HudOverlayView(context: Context) : View(context) {
     private val brakeBtnRect = RectF()
     private val wheelArcRect = RectF()
     private val tmpRect = RectF()
+    private val returnArrowPath = android.graphics.Path()
 
     private var showCredits = false
     private var showRewardsModal = false
@@ -379,7 +380,7 @@ class HudOverlayView(context: Context) : View(context) {
         canvas.drawText("Developed by Mourad El kaddiri · elkaddirimourad@gmail.com", w * 0.5f, h * 0.946f, subPaint)
         subPaint.textSize = 10f * dp
         subPaint.color = Color.argb(180, 255, 224, 178)
-        canvas.drawText("com.elkaddiri.rgaith · v1.2.0", w * 0.5f, h * 0.970f, subPaint)
+        canvas.drawText("com.elkaddiri.rgaith · v1.3.0", w * 0.5f, h * 0.970f, subPaint)
         subPaint.color = Color.argb(235, 255, 224, 178)
 
         // Interactive Track Biome Selector Bar right above RACE button (10 selectable biomes!)
@@ -388,6 +389,20 @@ class HudOverlayView(context: Context) : View(context) {
         trackBarRect.set((w - tbW) * 0.5f, h * 0.653f, (w + tbW) * 0.5f, h * 0.653f + tbH)
         trackPrevRect.set(trackBarRect.left, trackBarRect.top, trackBarRect.left + 52f * dp, trackBarRect.bottom)
         trackNextRect.set(trackBarRect.right - 52f * dp, trackBarRect.top, trackBarRect.right, trackBarRect.bottom)
+
+        val curTrack = snap.trackType
+        if (curTrack.isOpenWorld) {
+            val owW = 204f * dp
+            val owH = 22f * dp
+            tmpRect.set((w - owW) * 0.5f, trackBarRect.top - owH - 8f * dp, (w + owW) * 0.5f, trackBarRect.top - 8f * dp)
+            fillPaint.color = Color.argb(170, 22, 108, 68)
+            canvas.drawRoundRect(tmpRect, 11f * dp, 11f * dp, fillPaint)
+            strokePaint.color = Color.argb(210, 146, 255, 192)
+            canvas.drawRoundRect(tmpRect, 11f * dp, 11f * dp, strokePaint)
+            titlePaint.textSize = 10.5f * dp
+            val owy = tmpRect.centerY() - (titlePaint.descent() + titlePaint.ascent()) * 0.5f
+            canvas.drawText("🌍 عالم مفتوح · حرية 360°", tmpRect.centerX(), owy, titlePaint)
+        }
 
         fillPaint.color = Color.argb(145, 26, 13, 8)
         canvas.drawRoundRect(trackBarRect, 25f * dp, 25f * dp, fillPaint)
@@ -399,7 +414,6 @@ class HudOverlayView(context: Context) : View(context) {
         canvas.drawText("◀", trackPrevRect.centerX(), arrowY, titlePaint)
         canvas.drawText("▶", trackNextRect.centerX(), arrowY, titlePaint)
 
-        val curTrack = snap.trackType
         titlePaint.textSize = 13.5f * dp
         canvas.drawText("${curTrack.labelAr} · ${curTrack.labelEn}", w * 0.5f, trackBarRect.top + 22f * dp, titlePaint)
 
@@ -541,6 +555,39 @@ class HudOverlayView(context: Context) : View(context) {
         tmpRect.set(barX, barY, barX + barW * snap.nitro.coerceIn(0f, 1f), barY + barH)
         fillPaint.color = if (snap.isBoosting) Color.rgb(255, 165, 42) else Color.rgb(42, 168, 158)
         canvas.drawRoundRect(tmpRect, 5f * dp, 5f * dp, fillPaint)
+
+        // Sleek off-track free-roam indicator + rotating compass arrow guiding back to track
+        if (snap.isOffTrack && snap.state == RaceState.RACING) {
+            val ow = 152f * dp
+            val oh = 24f * dp
+            val ox = (w - ow) * 0.5f
+            val oy = barY + barH + 8f * dp
+            tmpRect.set(ox, oy, ox + ow, oy + oh)
+            fillPaint.color = if (snap.isOpenWorld) Color.argb(165, 18, 92, 62) else Color.argb(165, 138, 66, 18)
+            canvas.drawRoundRect(tmpRect, 12f * dp, 12f * dp, fillPaint)
+            strokePaint.color = if (snap.isOpenWorld) Color.argb(210, 148, 255, 198) else Color.argb(210, 255, 206, 120)
+            canvas.drawRoundRect(tmpRect, 12f * dp, 12f * dp, strokePaint)
+
+            // Rotating direction triangle on the left of the pill pointing back toward track ahead
+            val ax = ox + 16f * dp
+            val ay = tmpRect.centerY()
+            canvas.save()
+            canvas.rotate(snap.returnArrowDeg, ax, ay)
+            returnArrowPath.reset()
+            returnArrowPath.moveTo(ax, ay - 6.5f * dp)
+            returnArrowPath.lineTo(ax - 5.2f * dp, ay + 5.0f * dp)
+            returnArrowPath.lineTo(ax, ay + 2.2f * dp)
+            returnArrowPath.lineTo(ax + 5.2f * dp, ay + 5.0f * dp)
+            returnArrowPath.close()
+            fillPaint.color = Color.rgb(255, 238, 152)
+            canvas.drawPath(returnArrowPath, fillPaint)
+            canvas.restore()
+
+            titlePaint.textSize = 10.5f * dp
+            val textY = tmpRect.centerY() - (titlePaint.descent() + titlePaint.ascent()) * 0.5f
+            val label = if (snap.isOpenWorld) "تجول حر · ${snap.offTrackDistM}م" else "خارج المسار · ${snap.offTrackDistM}م"
+            canvas.drawText(label, ox + ow * 0.56f, textY, titlePaint)
+        }
 
         // Top-right SENS toggle, mute & pause buttons
         fillPaint.color = if (sensorInfo.enabled) Color.argb(160, 28, 128, 96) else Color.argb(105, 25, 12, 6)
