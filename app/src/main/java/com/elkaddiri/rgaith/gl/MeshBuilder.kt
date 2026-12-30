@@ -443,6 +443,57 @@ object MeshBuilder {
                                     else -> 14.0f + ridge * 16.0f
                                 }
                             }
+                            TrackType.SAVANNA -> {
+                                // Wide open flat golden wilderness plains with soft low distant swells
+                                base + when (ring) {
+                                    1 -> 0.15f + mesa * 0.9f
+                                    2 -> 0.6f + mesa * 2.1f
+                                    3 -> 1.4f + mesa * 3.8f
+                                    4 -> 2.8f + mesa * 5.8f
+                                    else -> 2.2f + mesa * 4.2f
+                                }
+                            }
+                            TrackType.OPEN_ERG -> {
+                                // Endless open Sahara sand sea — vast sweeping dunes fading to the horizon!
+                                val megaDune = sin(sVal * 0.017f + side * 0.9f) * 0.5f + 0.5f
+                                base + when (ring) {
+                                    1 -> 0.25f + megaDune * 1.6f
+                                    2 -> 1.4f + megaDune * 4.8f + mesa * 2.4f
+                                    3 -> 3.8f + megaDune * 10.5f + mesa * 4.5f
+                                    4 -> 6.0f + megaDune * 15.0f + mesa * 6.0f
+                                    else -> 4.0f + mesa * 8.0f
+                                }
+                            }
+                            TrackType.OASIS_VALLEY -> {
+                                // Gentle lush grassy oasis banks stepping back to low warm desert dunes
+                                base + when (ring) {
+                                    1 -> 0.4f + mesa * 1.8f
+                                    2 -> 2.0f + mesa * 4.5f
+                                    3 -> 5.8f + mesa * 10.0f + ridge * 3.0f
+                                    4 -> 10.5f + ridge * 14.0f
+                                    else -> 7.0f + mesa * 9.0f
+                                }
+                            }
+                            TrackType.FOREST -> {
+                                // Rolling lush forested hills framing the trail
+                                base + when (ring) {
+                                    1 -> 1.2f + mesa * 3.0f
+                                    2 -> 4.6f + mesa * 9.0f + ridge * 3.8f
+                                    3 -> 9.8f + mesa * 15.0f + ridge * 6.0f
+                                    4 -> 14.0f + ridge * 18.0f
+                                    else -> 8.5f + mesa * 11.0f
+                                }
+                            }
+                            TrackType.VOLCANIC -> {
+                                // Sharp jagged dark basalt ridges & volcanic crater walls
+                                base + when (ring) {
+                                    1 -> 2.0f + ridge * 6.5f
+                                    2 -> 10.5f + ridge * 20.0f + step * 5.0f
+                                    3 -> 22.0f + ridge * 32.0f + step * 9.0f
+                                    4 -> 28.0f + ridge * 35.0f
+                                    else -> 16.0f + ridge * 20.0f
+                                }
+                            }
                         }
                     }
 
@@ -462,34 +513,47 @@ object MeshBuilder {
             }
         }
 
-        // Distant horizon formations (mesas, snow peaks, giant dunes)
+        // Distant horizon formations (mesas, snow peaks, giant dunes, savanna outcrops)
         val mesaRng = Random(1337 + track.type.ordinal * 91)
-        val farCount = if (track.type == TrackType.COASTAL) 12 else 22
+        val farCount = when (track.type) {
+            TrackType.COASTAL -> 12
+            TrackType.SAVANNA, TrackType.OPEN_ERG -> 10
+            else -> 22
+        }
         for (m in 0 until farCount) {
             val ang = if (track.type == TrackType.COASTAL) {
                 (m.toFloat() / farCount) * PI.toFloat() + PI.toFloat() * 0.5f
             } else {
                 (m / farCount.toFloat()) * 2f * PI.toFloat() + mesaRng.nextFloat() * 0.14f
             }
-            val dist = 500f + mesaRng.nextFloat() * 220f
+            val dist = if (track.type == TrackType.SAVANNA || track.type == TrackType.OPEN_ERG) {
+                640f + mesaRng.nextFloat() * 200f
+            } else {
+                500f + mesaRng.nextFloat() * 220f
+            }
             val mx = cos(ang) * dist
             val mz = sin(ang) * dist
             val mRad = 36f + mesaRng.nextFloat() * 62f
             val mH = when (track.type) {
                 TrackType.MOUNTAINS -> 68f + mesaRng.nextFloat() * 88f
-                TrackType.DESERT -> 26f + mesaRng.nextFloat() * 34f
-                TrackType.OFFROAD -> 34f + mesaRng.nextFloat() * 44f
+                TrackType.VOLCANIC -> 62f + mesaRng.nextFloat() * 82f
+                TrackType.DESERT, TrackType.OPEN_ERG -> 22f + mesaRng.nextFloat() * 30f
+                TrackType.SAVANNA -> 18f + mesaRng.nextFloat() * 26f
+                TrackType.OFFROAD, TrackType.FOREST -> 34f + mesaRng.nextFloat() * 44f
                 else -> 42f + mesaRng.nextFloat() * 64f
             }
             addMesa(out, mx, -18f, mz, mRad, mH, mesaRng)
         }
 
-        // Biome-specific roadside props: boulders, river rocks, pine trees, oasis palms, scrub & markers
+        // Biome-specific roadside props: boulders, river rocks, pine trees, acacia trees, oasis palms, scrub & markers
         val rng = Random(4209 + track.type.ordinal * 77)
         for (i in 0 until segs step 3) {
             val s = track.sampleAtIndex(i)
             val isWater = s.waterDepth > 0.05f
-            val boulderCount = if (isWater) 3 else if (track.type == TrackType.DESERT) 1 else 2
+            val boulderCount = if (isWater) 3 else when (track.type) {
+                TrackType.DESERT, TrackType.OPEN_ERG, TrackType.SAVANNA -> 1
+                else -> 2
+            }
             for (b in 0 until boulderCount) {
                 val side = if (track.type == TrackType.COASTAL && !isWater) -1f else if (rng.nextBoolean()) 1f else -1f
                 val lat = if (isWater) {
@@ -504,37 +568,53 @@ object MeshBuilder {
                 addBoulder(out, cx, cy, cz, r, rng)
             }
 
-            // Atlas Mountains & Off-Road: 3D Pine / Cedar trees along shoulders!
-            if (!isWater && (track.type == TrackType.MOUNTAINS || track.type == TrackType.OFFROAD) && i % 6 == 0) {
-                for (side in intArrayOf(-1, 1)) {
-                    val lat = side * (s.halfWidth + 1.8f + rng.nextFloat() * 6.5f)
-                    val tx = s.center.x + s.right.x * lat
-                    val ty = track.getGroundHeight(s.s, lat)
-                    val tz = s.center.z + s.right.z * lat
-                    addPineTree(out, tx, ty, tz, 2.8f + rng.nextFloat() * 3.0f, track.type == TrackType.MOUNTAINS, rng)
+            // Atlas Mountains, Off-Road & dense Forest: 3D Pine / Cedar trees along shoulders!
+            if (!isWater && (track.type == TrackType.MOUNTAINS || track.type == TrackType.OFFROAD || track.type == TrackType.FOREST)) {
+                val stepFreq = if (track.type == TrackType.FOREST) 3 else 6
+                if (i % stepFreq == 0) {
+                    for (side in intArrayOf(-1, 1)) {
+                        val lat = side * (s.halfWidth + 1.8f + rng.nextFloat() * 7.5f)
+                        val tx = s.center.x + s.right.x * lat
+                        val ty = track.getGroundHeight(s.s, lat)
+                        val tz = s.center.z + s.right.z * lat
+                        addPineTree(out, tx, ty, tz, 3.0f + rng.nextFloat() * 3.2f, track.type == TrackType.MOUNTAINS, rng)
+                    }
                 }
             }
 
-            // Sahara Desert & Coastal: Oasis Palm Trees!
+            // Open Wilderness / Savanna: Iconic flat-topped 3D Acacia Trees scattered wide across the plains!
+            if (!isWater && track.type == TrackType.SAVANNA && i % 9 == 0) {
+                val side = if (rng.nextBoolean()) 1f else -1f
+                val lat = side * (s.halfWidth + 3.2f + rng.nextFloat() * 14.0f)
+                val tx = s.center.x + s.right.x * lat
+                val ty = track.getGroundHeight(s.s, lat)
+                val tz = s.center.z + s.right.z * lat
+                addAcaciaTree(out, tx, ty, tz, 3.8f + rng.nextFloat() * 2.2f, rng)
+            }
+
+            // Sahara Desert, Open Erg, Oasis Valley & Coastal: Date Palm Trees!
             if ((track.type == TrackType.DESERT && (isWater || i % 24 == 0)) ||
+                (track.type == TrackType.OPEN_ERG && i % 36 == 0) ||
+                (track.type == TrackType.OASIS_VALLEY && (isWater || i % 6 == 0)) ||
                 (track.type == TrackType.COASTAL && i % 18 == 0)) {
                 val side = if (track.type == TrackType.COASTAL) -1 else if (rng.nextBoolean()) 1 else -1
-                val lat = side * (s.halfWidth + 2.2f + rng.nextFloat() * 3.8f)
+                val lat = side * (s.halfWidth + 2.2f + rng.nextFloat() * 4.8f)
                 val px = s.center.x + s.right.x * lat
                 val py = track.getGroundHeight(s.s, lat)
                 val pz = s.center.z + s.right.z * lat
-                addPalmTree(out, px, py, pz, 4.6f + rng.nextFloat() * 2.2f, rng)
+                addPalmTree(out, px, py, pz, 4.6f + rng.nextFloat() * 2.4f, rng)
             }
 
-            // Dry scrub tufts along dusty shoulders
-            if (!isWater && i % 6 == 0) {
+            // Dry scrub tufts along dusty shoulders (denser in Savanna!)
+            val scrubFreq = if (track.type == TrackType.SAVANNA || track.type == TrackType.OASIS_VALLEY) 3 else 6
+            if (!isWater && i % scrubFreq == 0 && track.type != TrackType.VOLCANIC) {
                 for (side in intArrayOf(-1, 1)) {
                     if (track.type == TrackType.COASTAL && side > 0) continue
-                    val lat = side * (s.halfWidth + 0.5f + rng.nextFloat() * 2.2f)
+                    val lat = side * (s.halfWidth + 0.5f + rng.nextFloat() * 3.5f)
                     val bx = s.center.x + s.right.x * lat
                     val by = track.getGroundHeight(s.s, lat)
                     val bz = s.center.z + s.right.z * lat
-                    addScrubBush(out, bx, by, bz, 0.45f + rng.nextFloat() * 0.55f, rng)
+                    addScrubBush(out, bx, by, bz, 0.45f + rng.nextFloat() * 0.65f, rng)
                 }
             }
 
@@ -555,6 +635,41 @@ object MeshBuilder {
         addStartFinishArch(out, track)
 
         return uploadInterleaved(out.toArray(), 12, listOf(3, 3, 2, 4))
+    }
+
+    private fun addAcaciaTree(out: FloatList, cx: Float, cy: Float, cz: Float, height: Float, rng: Random) {
+        // Slanted weathered trunk + wide flat African/Moroccan savanna canopy
+        val leanX = (rng.nextFloat() - 0.5f) * 0.9f
+        val leanZ = (rng.nextFloat() - 0.5f) * 0.9f
+        addTerrainPropBox(out, cx + leanX * 0.4f, cy + height * 0.45f, cz + leanZ * 0.4f, 0.34f, height * 0.92f, 0.34f, 0.34f, 0.22f, 0.12f)
+        val topX = cx + leanX
+        val topY = cy + height * 0.92f
+        val topZ = cz + leanZ
+        val canopyR = height * (0.68f + rng.nextFloat() * 0.22f)
+        val gR = 0.28f + rng.nextFloat() * 0.08f
+        val gG = 0.38f + rng.nextFloat() * 0.08f
+        val gB = 0.14f + rng.nextFloat() * 0.04f
+        val sides = 7
+        val topCenter = Vec3(topX, topY + 0.55f, topZ)
+        val botCenter = Vec3(topX, topY - 0.22f, topZ)
+        val ring = Array(sides) { i ->
+            val a = (i / sides.toFloat()) * 2f * PI.toFloat()
+            val w = 0.85f + rng.nextFloat() * 0.30f
+            Vec3(topX + cos(a) * canopyR * w, topY + (rng.nextFloat() - 0.5f) * 0.22f, topZ + sin(a) * canopyR * w)
+        }
+        for (i in 0 until sides) {
+            val a = ring[i]
+            val b = ring[(i + 1) % sides]
+            val n1 = b.sub(a).cross(topCenter.sub(a)).normalized()
+            out.addPosNormUvCol(a.x, a.y, a.z, n1.x, n1.y, n1.z, 0f, 0f, gR, gG, gB, -1.0f)
+            out.addPosNormUvCol(b.x, b.y, b.z, n1.x, n1.y, n1.z, 0f, 0f, gR, gG, gB, -1.0f)
+            out.addPosNormUvCol(topCenter.x, topCenter.y, topCenter.z, n1.x, n1.y, n1.z, 0f, 0f, gR * 1.18f, gG * 1.15f, gB, -1.0f)
+
+            val n2 = a.sub(b).cross(botCenter.sub(b)).normalized()
+            out.addPosNormUvCol(b.x, b.y, b.z, n2.x, n2.y, n2.z, 0f, 0f, gR * 0.72f, gG * 0.72f, gB * 0.72f, -1.0f)
+            out.addPosNormUvCol(a.x, a.y, a.z, n2.x, n2.y, n2.z, 0f, 0f, gR * 0.72f, gG * 0.72f, gB * 0.72f, -1.0f)
+            out.addPosNormUvCol(botCenter.x, botCenter.y, botCenter.z, n2.x, n2.y, n2.z, 0f, 0f, gR * 0.65f, gG * 0.65f, gB * 0.65f, -1.0f)
+        }
     }
 
     private fun addPineTree(out: FloatList, cx: Float, cy: Float, cz: Float, height: Float, snowy: Boolean, rng: Random) {

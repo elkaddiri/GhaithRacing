@@ -152,6 +152,126 @@ enum class TrackType(
         waterTint = floatArrayOf(0.04f, 0.24f, 0.34f),
         dustColor = floatArrayOf(0.88f, 0.80f, 0.64f),
         ledgeDustColor = floatArrayOf(0.46f, 0.52f, 0.28f)
+    ),
+    SAVANNA(
+        id = "savanna",
+        labelAr = "البراري المفتوحة",
+        labelEn = "WILDERNESS",
+        halfWidthBase = 17.8f,
+        fogDensity = 0.0052f,
+        baseFogBoost = 0.14f,
+        sunElevBase = 0.34f,
+        snowCap = 0f,
+        roadColCenter = floatArrayOf(0.76f, 0.62f, 0.38f, 0.0f),
+        roadColEdge = floatArrayOf(0.56f, 0.52f, 0.26f, 0.08f),
+        cliffColLow = floatArrayOf(0.48f, 0.52f, 0.24f, 0.32f),
+        cliffColHigh = floatArrayOf(0.62f, 0.56f, 0.30f, 0.40f),
+        rockTintLow = floatArrayOf(0.58f, 0.58f, 0.30f),
+        rockTintHigh = floatArrayOf(0.82f, 0.72f, 0.42f),
+        skyHorizon = floatArrayOf(1.12f, 0.88f, 0.52f),
+        skyMid = floatArrayOf(0.56f, 0.72f, 0.78f),
+        skyZenith = floatArrayOf(0.12f, 0.34f, 0.66f),
+        fogColor = floatArrayOf(0.76f, 0.68f, 0.48f),
+        fogSunColor = floatArrayOf(1.36f, 1.12f, 0.66f),
+        waterTint = floatArrayOf(0.12f, 0.22f, 0.16f),
+        dustColor = floatArrayOf(0.78f, 0.64f, 0.38f),
+        ledgeDustColor = floatArrayOf(0.54f, 0.56f, 0.24f)
+    ),
+    OPEN_ERG(
+        id = "open_erg",
+        labelAr = "الصحراء الكبرى",
+        labelEn = "OPEN ERG",
+        halfWidthBase = 19.6f,
+        fogDensity = 0.0064f,
+        baseFogBoost = 0.28f,
+        sunElevBase = 0.24f,
+        snowCap = 0f,
+        roadColCenter = floatArrayOf(0.99f, 0.78f, 0.46f, 0.0f),
+        roadColEdge = floatArrayOf(0.95f, 0.68f, 0.34f, 0.04f),
+        cliffColLow = floatArrayOf(0.95f, 0.66f, 0.30f, 0.22f),
+        cliffColHigh = floatArrayOf(0.90f, 0.56f, 0.24f, 0.32f),
+        rockTintLow = floatArrayOf(0.96f, 0.70f, 0.36f),
+        rockTintHigh = floatArrayOf(1.04f, 0.82f, 0.48f),
+        skyHorizon = floatArrayOf(1.34f, 0.76f, 0.28f),
+        skyMid = floatArrayOf(0.88f, 0.54f, 0.28f),
+        skyZenith = floatArrayOf(0.14f, 0.32f, 0.62f),
+        fogColor = floatArrayOf(0.94f, 0.58f, 0.26f),
+        fogSunColor = floatArrayOf(1.52f, 1.04f, 0.46f),
+        waterTint = floatArrayOf(0.10f, 0.26f, 0.24f),
+        dustColor = floatArrayOf(0.96f, 0.74f, 0.40f),
+        ledgeDustColor = floatArrayOf(0.94f, 0.68f, 0.34f)
+    ),
+    OASIS_VALLEY(
+        id = "oasis",
+        labelAr = "وادي الواحة",
+        labelEn = "OASIS",
+        halfWidthBase = 13.4f,
+        fogDensity = 0.0056f,
+        baseFogBoost = 0.16f,
+        sunElevBase = 0.33f,
+        snowCap = 0f,
+        roadColCenter = floatArrayOf(0.88f, 0.78f, 0.56f, 0.0f),
+        roadColEdge = floatArrayOf(0.46f, 0.60f, 0.30f, 0.10f),
+        cliffColLow = floatArrayOf(0.30f, 0.50f, 0.24f, 0.45f),
+        cliffColHigh = floatArrayOf(0.76f, 0.56f, 0.34f, 0.78f),
+        rockTintLow = floatArrayOf(0.44f, 0.56f, 0.32f),
+        rockTintHigh = floatArrayOf(0.88f, 0.74f, 0.48f),
+        skyHorizon = floatArrayOf(1.12f, 0.84f, 0.50f),
+        skyMid = floatArrayOf(0.42f, 0.70f, 0.84f),
+        skyZenith = floatArrayOf(0.06f, 0.30f, 0.62f),
+        fogColor = floatArrayOf(0.66f, 0.74f, 0.62f),
+        fogSunColor = floatArrayOf(1.36f, 1.08f, 0.64f),
+        waterTint = floatArrayOf(0.05f, 0.30f, 0.32f),
+        dustColor = floatArrayOf(0.86f, 0.76f, 0.50f),
+        ledgeDustColor = floatArrayOf(0.34f, 0.52f, 0.22f)
+    ),
+    FOREST(
+        id = "forest",
+        labelAr = "الغابة الكثيفة",
+        labelEn = "FOREST",
+        halfWidthBase = 10.8f,
+        fogDensity = 0.0080f,
+        baseFogBoost = 0.22f,
+        sunElevBase = 0.38f,
+        snowCap = 0f,
+        roadColCenter = floatArrayOf(0.50f, 0.38f, 0.26f, 0.0f),
+        roadColEdge = floatArrayOf(0.28f, 0.38f, 0.18f, 0.14f),
+        cliffColLow = floatArrayOf(0.18f, 0.34f, 0.16f, 0.68f),
+        cliffColHigh = floatArrayOf(0.26f, 0.32f, 0.20f, 0.85f),
+        rockTintLow = floatArrayOf(0.30f, 0.44f, 0.24f),
+        rockTintHigh = floatArrayOf(0.48f, 0.54f, 0.36f),
+        skyHorizon = floatArrayOf(0.76f, 0.86f, 0.76f),
+        skyMid = floatArrayOf(0.36f, 0.58f, 0.56f),
+        skyZenith = floatArrayOf(0.08f, 0.24f, 0.36f),
+        fogColor = floatArrayOf(0.44f, 0.56f, 0.48f),
+        fogSunColor = floatArrayOf(1.06f, 1.04f, 0.78f),
+        waterTint = floatArrayOf(0.06f, 0.20f, 0.18f),
+        dustColor = floatArrayOf(0.52f, 0.44f, 0.30f),
+        ledgeDustColor = floatArrayOf(0.22f, 0.36f, 0.16f)
+    ),
+    VOLCANIC(
+        id = "volcanic",
+        labelAr = "الأرض البركانية",
+        labelEn = "VOLCANIC",
+        halfWidthBase = 12.6f,
+        fogDensity = 0.0088f,
+        baseFogBoost = 0.36f,
+        sunElevBase = 0.18f,
+        snowCap = 0f,
+        roadColCenter = floatArrayOf(0.30f, 0.26f, 0.24f, 0.0f),
+        roadColEdge = floatArrayOf(0.42f, 0.22f, 0.14f, 0.16f),
+        cliffColLow = floatArrayOf(0.20f, 0.16f, 0.15f, 0.94f),
+        cliffColHigh = floatArrayOf(0.36f, 0.18f, 0.12f, 1.0f),
+        rockTintLow = floatArrayOf(0.24f, 0.18f, 0.16f),
+        rockTintHigh = floatArrayOf(0.68f, 0.28f, 0.14f),
+        skyHorizon = floatArrayOf(1.26f, 0.36f, 0.12f),
+        skyMid = floatArrayOf(0.54f, 0.18f, 0.14f),
+        skyZenith = floatArrayOf(0.09f, 0.06f, 0.12f),
+        fogColor = floatArrayOf(0.44f, 0.16f, 0.10f),
+        fogSunColor = floatArrayOf(1.56f, 0.56f, 0.16f),
+        waterTint = floatArrayOf(0.56f, 0.14f, 0.04f),
+        dustColor = floatArrayOf(0.36f, 0.28f, 0.24f),
+        ledgeDustColor = floatArrayOf(0.76f, 0.26f, 0.08f)
     );
 
     fun next(): TrackType {
@@ -249,6 +369,56 @@ class DesertTrack(val type: TrackType = TrackType.CANYON, val segmentCount: Int 
                     waterMask = 1f - MathUtil.smoothstep(0.045f, 0.085f, abs(t - 0.36f))
                     if (waterMask > 0f) y = MathUtil.lerp(y, -3.1f, waterMask)
                     fogMask = 0.15f + 0.35f * (0.5f + 0.5f * cos(angle * 2f))
+                }
+                TrackType.SAVANNA -> {
+                    // Wide open fast wilderness loop with long sweeping curves across golden plains
+                    rx = 320f + 56f * sin(angle * 2f + 0.3f) + 18f * cos(angle * 3f)
+                    rz = 365f + 48f * cos(angle * 2f - 0.2f) + 22f * sin(angle * 4f)
+                    y = 3.2f * sin(angle * 2f) + 2.0f * cos(angle * 5f) + 0.9f * sin(angle * 8f)
+                    waterMask = 1f - MathUtil.smoothstep(0.030f, 0.058f, abs(t - 0.46f))
+                    if (waterMask > 0f) y = MathUtil.lerp(y, -3.15f, waterMask)
+                    fogMask = 0.18f + 0.25f * (0.5f + 0.5f * sin(angle * 3f))
+                }
+                TrackType.OPEN_ERG -> {
+                    // Vast borderless open Sahara sand sea with smooth rolling mega-dunes!
+                    rx = 345f + 62f * sin(angle * 2f - 0.5f) + 24f * cos(angle * 3f)
+                    rz = 390f + 58f * cos(angle * 2f) + 32f * sin(angle * 3f + 0.6f)
+                    y = 12.5f * sin(angle * 3f) + 7.5f * cos(angle * 5f + 0.4f) + 3.2f * sin(angle * 8f)
+                    waterMask = 0f // Pure endless arid sand erg!
+                    fogMask = 0.38f + 0.42f * (0.5f + 0.5f * cos(angle * 2f))
+                }
+                TrackType.OASIS_VALLEY -> {
+                    // Lush desert valley dipping through 4 sparkling emerald oasis pools!
+                    rx = 265f + 52f * sin(angle * 2f + 0.5f) + 28f * cos(angle * 4f)
+                    rz = 325f + 46f * cos(angle * 2f) + 26f * sin(angle * 5f)
+                    y = 4.5f * sin(angle * 3f) + 2.6f * cos(angle * 6f)
+                    val o1 = 1f - MathUtil.smoothstep(0.025f, 0.048f, abs(t - 0.18f))
+                    val o2 = 1f - MathUtil.smoothstep(0.028f, 0.052f, abs(t - 0.42f))
+                    val o3 = 1f - MathUtil.smoothstep(0.026f, 0.048f, abs(t - 0.67f))
+                    val o4 = 1f - MathUtil.smoothstep(0.024f, 0.046f, abs(t - 0.87f))
+                    waterMask = maxOf(o1, o2, o3, o4)
+                    if (waterMask > 0f) y = MathUtil.lerp(y, -3.12f, waterMask)
+                    fogMask = 0.22f + 0.36f * waterMask
+                }
+                TrackType.FOREST -> {
+                    // Winding woodland rally circuit through rolling green hills & streams
+                    rx = 230f + 72f * sin(angle * 3f - 0.3f) + 32f * cos(angle * 5f)
+                    rz = 290f + 58f * cos(angle * 2f + 0.4f) + 34f * sin(angle * 4f)
+                    y = 9.0f * sin(angle * 3f) + 5.2f * cos(angle * 6f + 0.2f) + 2.2f * sin(angle * 9f)
+                    val f1 = 1f - MathUtil.smoothstep(0.028f, 0.052f, abs(t - 0.31f))
+                    val f2 = 1f - MathUtil.smoothstep(0.026f, 0.050f, abs(t - 0.72f))
+                    waterMask = maxOf(f1, f2)
+                    if (waterMask > 0f) y = MathUtil.lerp(y, -3.16f, waterMask)
+                    fogMask = 0.35f + 0.42f * (0.5f + 0.5f * sin(angle * 2f))
+                }
+                TrackType.VOLCANIC -> {
+                    // Dramatic basalt ridge circuit with steep drops over fiery lava-tinted basins
+                    rx = 255f + 66f * sin(angle * 3f + 0.6f) + 30f * cos(angle * 4f)
+                    rz = 315f + 54f * cos(angle * 3f - 0.2f) + 28f * sin(angle * 5f)
+                    y = 11.0f * sin(angle * 3f - 0.4f) + 6.5f * cos(angle * 5f) + 3.2f * sin(angle * 8f)
+                    waterMask = 1f - MathUtil.smoothstep(0.032f, 0.060f, abs(t - 0.56f))
+                    if (waterMask > 0f) y = MathUtil.lerp(y, -3.20f, waterMask)
+                    fogMask = 0.48f + 0.44f * waterMask
                 }
             }
 

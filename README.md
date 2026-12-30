@@ -1,7 +1,7 @@
 # GHAITH — غيث (3D Desert Canyon Racing)
 
 **Package:** `com.elkaddiri.rgaith`  
-**Version:** `1.0.7` (`minSdk 24` · `targetSdk 35` · OpenGL ES 3.0)
+**Version:** `1.0.8` (`minSdk 24` · `targetSdk 35` · OpenGL ES 3.0)
 
 ## المطور / Developer
 - **من تطوير:** مراد الكديري
@@ -10,19 +10,24 @@
 - **لفائدة:** غيث
 
 ## Download / تحميل التطبيق
-- **Android APK (جاهز للتثبيت المباشر على الهاتف — v1.0.7):**  
-  [GHAITH-v1.0.7-debug.apk](https://github.com/elkaddiri/GhaithRacing/raw/main/releases/GHAITH-v1.0.7-debug.apk)
-- **Release APK (غير موقّع — v1.0.7):**  
-  [GHAITH-v1.0.7-release-unsigned.apk](https://github.com/elkaddiri/GhaithRacing/raw/main/releases/GHAITH-v1.0.7-release-unsigned.apk)
-- **Google Play Bundle (AAB — v1.0.7):**  
-  [GHAITH-v1.0.7-release.aab](https://github.com/elkaddiri/GhaithRacing/raw/main/releases/GHAITH-v1.0.7-release.aab)
+- **Android APK (جاهز للتثبيت المباشر على الهاتف — v1.0.8):**  
+  [GHAITH-v1.0.8-debug.apk](https://github.com/elkaddiri/GhaithRacing/raw/main/releases/GHAITH-v1.0.8-debug.apk)
+- **Release APK (غير موقّع — v1.0.8):**  
+  [GHAITH-v1.0.8-release-unsigned.apk](https://github.com/elkaddiri/GhaithRacing/raw/main/releases/GHAITH-v1.0.8-release-unsigned.apk)
+- **Google Play Bundle (AAB — v1.0.8):**  
+  [GHAITH-v1.0.8-release.aab](https://github.com/elkaddiri/GhaithRacing/raw/main/releases/GHAITH-v1.0.8-release.aab)
 
-3D off-road desert canyon racing game for Android featuring a classic **Land Rover Defender 110** (license plate **`2234-A-9`**) racing against **11 AI desert rivals (12 racers total)** across **5 selectable 3D biomes**:
+3D off-road desert & wilderness racing game for Android featuring a classic **Land Rover Defender 110** (license plate **`2234-A-9`**) racing against **11 AI desert rivals (12 racers total)** across **10 selectable 3D biomes**:
 - **كانيون · CANYON** — Red-rock sandstone canyon, oasis river caustics & mesas
 - **جبال الأطلس · MOUNTAINS** — Steep snow-capped Atlas peaks, alpine pines & cool sky
-- **الصحراء · DESERT** — Wide sweeping golden Sahara sand dunes & palm oasis
+- **الصحراء · DESERT** — Golden Sahara sand dunes & palm oasis
 - **طرق وعرة · OFF-ROAD** — Rough bumpy mud rally trail, 3 river crossings & mossy rocks
 - **الساحل · COASTAL** — Coastal cliffs bordering a wide shimmering turquoise ocean
+- **البراري المفتوحة · WILDERNESS** — Vast golden savanna plains, 3D Acacia trees & sweeping horizon
+- **الصحراء الكبرى · OPEN ERG** — Endless borderless Sahara sand sea with massive rolling mega-dunes
+- **وادي الواحة · OASIS** — Lush desert valley with 4 turquoise pools & dense date palm groves
+- **الغابة الكثيفة · FOREST** — Rolling green hills, misty morning sky & dense pine/cedar forests
+- **الأرض البركانية · VOLCANIC** — Dark basalt ridges, obsidian rocks & fiery magma-sunset sky
 
 ## Collectible 3D Diamonds / الماسات المتنوعة
 42 spinning brilliant-cut 3D diamonds with glowing ground beacon rings spawn on every track across **7 value & color tiers** (with sparkle bursts, ascending chime audio, nitro refills & instant coin credit):

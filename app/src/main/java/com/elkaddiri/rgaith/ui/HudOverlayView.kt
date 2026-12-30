@@ -19,6 +19,7 @@ import com.elkaddiri.rgaith.game.RaceRewardSummary
 import com.elkaddiri.rgaith.game.RaceState
 import com.elkaddiri.rgaith.game.RewardsManager
 import com.elkaddiri.rgaith.game.RewardsSnapshot
+import com.elkaddiri.rgaith.game.TrackType
 import com.elkaddiri.rgaith.gl.CameraMode
 import com.elkaddiri.rgaith.math.MathUtil
 import com.elkaddiri.rgaith.sensors.SensorHudInfo
@@ -345,36 +346,37 @@ class HudOverlayView(context: Context) : View(context) {
         canvas.drawText("Developed by Mourad El kaddiri · elkaddirimourad@gmail.com", w * 0.5f, h * 0.946f, subPaint)
         subPaint.textSize = 10f * dp
         subPaint.color = Color.argb(180, 255, 224, 178)
-        canvas.drawText("com.elkaddiri.rgaith · v1.0.7", w * 0.5f, h * 0.970f, subPaint)
+        canvas.drawText("com.elkaddiri.rgaith · v1.0.8", w * 0.5f, h * 0.970f, subPaint)
         subPaint.color = Color.argb(235, 255, 224, 178)
 
-        // Interactive Track Biome Selector Bar right above RACE button!
-        val tbW = minOf(w - 44f * dp, 290f * dp)
-        val tbH = 48f * dp
-        trackBarRect.set((w - tbW) * 0.5f, h * 0.655f, (w + tbW) * 0.5f, h * 0.655f + tbH)
-        trackPrevRect.set(trackBarRect.left, trackBarRect.top, trackBarRect.left + 58f * dp, trackBarRect.bottom)
-        trackNextRect.set(trackBarRect.right - 58f * dp, trackBarRect.top, trackBarRect.right, trackBarRect.bottom)
+        // Interactive Track Biome Selector Bar right above RACE button (10 selectable biomes!)
+        val tbW = minOf(w - 28f * dp, 326f * dp)
+        val tbH = 50f * dp
+        trackBarRect.set((w - tbW) * 0.5f, h * 0.653f, (w + tbW) * 0.5f, h * 0.653f + tbH)
+        trackPrevRect.set(trackBarRect.left, trackBarRect.top, trackBarRect.left + 52f * dp, trackBarRect.bottom)
+        trackNextRect.set(trackBarRect.right - 52f * dp, trackBarRect.top, trackBarRect.right, trackBarRect.bottom)
 
         fillPaint.color = Color.argb(145, 26, 13, 8)
-        canvas.drawRoundRect(trackBarRect, 24f * dp, 24f * dp, fillPaint)
+        canvas.drawRoundRect(trackBarRect, 25f * dp, 25f * dp, fillPaint)
         strokePaint.color = Color.argb(175, 255, 214, 148)
-        canvas.drawRoundRect(trackBarRect, 24f * dp, 24f * dp, strokePaint)
+        canvas.drawRoundRect(trackBarRect, 25f * dp, 25f * dp, strokePaint)
 
-        titlePaint.textSize = 20f * dp
+        titlePaint.textSize = 19f * dp
         val arrowY = trackBarRect.centerY() - (titlePaint.descent() + titlePaint.ascent()) * 0.5f
         canvas.drawText("◀", trackPrevRect.centerX(), arrowY, titlePaint)
         canvas.drawText("▶", trackNextRect.centerX(), arrowY, titlePaint)
 
         val curTrack = snap.trackType
-        titlePaint.textSize = 15.5f * dp
+        titlePaint.textSize = 13.5f * dp
         canvas.drawText("${curTrack.labelAr} · ${curTrack.labelEn}", w * 0.5f, trackBarRect.top + 22f * dp, titlePaint)
 
-        // Compact 5-dot biome index indicator
-        val dotGap = 12f * dp
-        val startDotX = w * 0.5f - (4 * dotGap) * 0.5f
-        for (i in 0 until 5) {
-            fillPaint.color = if (i == curTrack.ordinal) Color.rgb(255, 198, 92) else Color.argb(110, 255, 232, 196)
-            canvas.drawCircle(startDotX + i * dotGap, trackBarRect.bottom - 11f * dp, if (i == curTrack.ordinal) 3.8f * dp else 2.5f * dp, fillPaint)
+        // Dynamic biome index dot indicator for all 10 tracks
+        val totalTracks = TrackType.values().size
+        val dotGap = 9.5f * dp
+        val startDotX = w * 0.5f - ((totalTracks - 1) * dotGap) * 0.5f
+        for (i in 0 until totalTracks) {
+            fillPaint.color = if (i == curTrack.ordinal) Color.rgb(255, 198, 92) else Color.argb(105, 255, 232, 196)
+            canvas.drawCircle(startDotX + i * dotGap, trackBarRect.bottom - 11f * dp, if (i == curTrack.ordinal) 3.4f * dp else 2.1f * dp, fillPaint)
         }
 
         // Large play button

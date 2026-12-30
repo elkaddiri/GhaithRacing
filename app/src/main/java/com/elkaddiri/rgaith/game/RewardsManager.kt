@@ -407,7 +407,7 @@ class RewardsManager(context: Context) {
             AchievementDef("SPEED_DEMON", "⚡", "سرعة البرق", "Speed Demon", "تجاوز سرعة 118 mph", 150),
             AchievementDef("NITRO_MASTER", "🚀", "سيد النيترو", "Nitro Master", "استخدم النيترو 15 ثانية إجمالاً", 180),
             AchievementDef("WATER_SPLASH", "💦", "عابر الواحة", "Splash Master", "اعبر المياه 10 مرات", 150),
-            AchievementDef("ALL_TRACKS", "🗺️", "مستكشف المضامير", "Globe Trotter", "العب في جميع المضامير الـ 5", 300),
+            AchievementDef("ALL_TRACKS", "🗺️", "مستكشف المضامير", "Globe Trotter", "العب في جميع المضامير الـ 10", 500),
             AchievementDef("BIOME_CHAMP", "👑", "ملك التضاريس", "Terrain King", "فز في 3 مضامير مختلفة", 450),
             AchievementDef("CAMERA_PRO", "🎬", "المخرج المحترف", "Film Director", "جرّب جميع الكاميرات الـ 6", 180),
             AchievementDef("OVERTAKE_10", "💨", "متجاوز الخصوم", "Overtaker", "تجاوز 10 متسابقين", 200),
