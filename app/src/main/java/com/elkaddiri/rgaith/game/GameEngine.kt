@@ -55,16 +55,19 @@ data class HudSnapshot(
     val bestTimeSec: Float,
     val inWater: Boolean,
     val fogBoost: Float,
-    val trackType: TrackType = TrackType.CANYON
+    val trackType: TrackType = TrackType.CANYON,
+    val gemsCollected: Int = 0,
+    val gemCoins: Int = 0
 )
 
 /**
  * Core racing simulation: player handling, 11 AI desert racers, laps,
- * ranking, collisions, nitro boost, and live selectable biomes.
+ * ranking, collisions, nitro boost, collectible 3D diamonds & live selectable biomes.
  */
 class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON)) {
     val totalLaps = 3
     val cars = ArrayList<CarEntity>(12)
+    val gems = ArrayList<GemPickup>(48)
     val player: CarEntity
 
     var state: RaceState = RaceState.TITLE
@@ -95,6 +98,19 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
     var onLapComplete: (() -> Unit)? = null
     var onRaceFinished: ((rank: Int, raceTimeSec: Float, stats: RaceStats) -> Unit)? = null
     var onPeakSpeed: ((Int) -> Unit)? = null
+    var onGemCollected: ((GemPickup) -> Unit)? = null
+
+    // Lightweight burst queue consumed by GameRenderer on the GL thread
+    data class GemBurstEvent(val x: Float, val y: Float, val z: Float, val r: Float, val g: Float, val b: Float, val count: Int)
+    private val pendingGemBursts = ArrayList<GemBurstEvent>(8)
+
+    fun drainGemBursts(out: MutableList<GemBurstEvent>) {
+        if (pendingGemBursts.isEmpty()) return
+        synchronized(pendingGemBursts) {
+            out.addAll(pendingGemBursts)
+            pendingGemBursts.clear()
+        }
+    }
 
     // Per-race telemetry for rewards & achievements
     private var raceOvertakes = 0
@@ -104,6 +120,8 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
     private var raceBoostSec = 0f
     private var raceMaxMph = 0
     private var peakSpeedReported = 0
+    private var raceGemsCollected = 0
+    private var raceGemCoins = 0
 
     var nitro: Float = 1.0f
         private set
@@ -163,6 +181,7 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
             cars.add(car)
         }
         syncAllCarTransforms()
+        spawnGems()
     }
 
     fun startRace() {
@@ -177,6 +196,8 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
         raceBoostSec = 0f
         raceMaxMph = 0
         peakSpeedReported = 0
+        raceGemsCollected = 0
+        raceGemCoins = 0
         player.s = 16f
         player.lateral = 0f
         player.lap = 1
@@ -202,6 +223,7 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
             c.finishTime = 0f
         }
         syncAllCarTransforms()
+        spawnGems()
     }
 
     @Synchronized
@@ -225,6 +247,7 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
             c.speed = 28f
         }
         syncAllCarTransforms()
+        spawnGems()
     }
 
     fun togglePause() {
@@ -297,6 +320,7 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
                 raceOvertakes += (lastTrackedRank - curRank)
             }
             lastTrackedRank = curRank
+            updateGems(dt)
         }
 
         // Smooth volumetric fog boost factor based on track zone
@@ -437,7 +461,9 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
                             boostSec = raceBoostSec,
                             maxSpeedMph = raceMaxMph,
                             usedSensors = false,
-                            usedWheel = false
+                            usedWheel = false,
+                            gemsCollected = raceGemsCollected,
+                            gemCoins = raceGemCoins
                         )
                         state = RaceState.FINISHED
                         onRaceFinished?.invoke(finalRank, raceTime, finalStats)
@@ -504,6 +530,102 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
         }
     }
 
+    private fun spawnGems() {
+        gems.clear()
+        val len = track.totalLength
+        val gemRng = Random(track.type.ordinal * 7919 + 42)
+        // Varied, well-spaced loop of 42 pickups featuring all 7 colors from Copper to Royal Diamond!
+        val count = 42
+        val baseStep = len / count
+        val tierBag = ArrayList<GemTier>(count)
+        // Guarantee a thrilling mix on every single track & lap:
+        repeat(12) { tierBag.add(GemTier.COPPER) }   // نحاسية (+10)
+        repeat(9) { tierBag.add(GemTier.SILVER) }    // فضية (+25)
+        repeat(8) { tierBag.add(GemTier.GOLD) }      // ذهبية (+50)
+        repeat(5) { tierBag.add(GemTier.EMERALD) }   // زمردية (+80)
+        repeat(4) { tierBag.add(GemTier.SAPPHIRE) }  // ياقوت أزرق (+120)
+        repeat(2) { tierBag.add(GemTier.RUBY) }      // ياقوت أحمر (+200)
+        repeat(2) { tierBag.add(GemTier.DIAMOND) }   // ألماسة ملكية (+350)
+        tierBag.shuffle(gemRng)
+
+        val lanes = floatArrayOf(0f, -3.6f, 3.6f, -5.2f, 5.2f, -1.8f, 1.8f)
+        for (i in 0 until count) {
+            val s = (44f + i * baseStep) % len
+            val sample = track.sampleAtS(s)
+            val lane = lanes[(i + gemRng.nextInt(lanes.size)) % lanes.size]
+            val clampedLat = MathUtil.clamp(lane, -(sample.halfWidth - 2.0f), sample.halfWidth - 2.0f)
+            val gy = track.getGroundHeight(s, clampedLat)
+            val tier = tierBag[i % tierBag.size]
+            gems.add(
+                GemPickup(
+                    id = i,
+                    s = s,
+                    lateral = clampedLat,
+                    tier = tier,
+                    phase = gemRng.nextFloat() * 6.283f,
+                    pos = Vec3(
+                        sample.center.x + sample.right.x * clampedLat,
+                        gy + 1.45f,
+                        sample.center.z + sample.right.z * clampedLat
+                    )
+                )
+            )
+        }
+        // Make sure the very first gems right ahead of the starting grid invite the player immediately!
+        if (gems.size >= 3) {
+            val firstS = floatArrayOf(68f, 96f, 128f)
+            val firstLat = floatArrayOf(0f, -2.6f, 2.6f)
+            val firstTier = arrayOf(GemTier.GOLD, GemTier.SILVER, GemTier.EMERALD)
+            for (k in 0..2) {
+                val sample = track.sampleAtS(firstS[k])
+                val gy = track.getGroundHeight(firstS[k], firstLat[k])
+                gems[k].s = firstS[k]
+                gems[k].lateral = firstLat[k]
+                gems[k].tier = firstTier[k]
+                gems[k].pos.set(
+                    sample.center.x + sample.right.x * firstLat[k],
+                    gy + 1.45f,
+                    sample.center.z + sample.right.z * firstLat[k]
+                )
+            }
+        }
+    }
+
+    private fun updateGems(dt: Float) {
+        val len = track.totalLength
+        val p = player
+        for (gem in gems) {
+            if (gem.collected) {
+                gem.respawnTimer -= dt
+                if (gem.respawnTimer <= 0f) {
+                    gem.collected = false
+                }
+                continue
+            }
+            var ds = gem.s - p.s
+            if (ds > len * 0.5f) ds -= len
+            if (ds < -len * 0.5f) ds += len
+            val dl = gem.lateral - p.lateral
+            if (abs(ds) < 3.9f && abs(dl) < 3.05f) {
+                gem.collected = true
+                gem.respawnTimer = 24f
+                raceGemsCollected++
+                raceGemCoins += gem.tier.coinValue
+                nitro = (nitro + gem.tier.nitroBonus).coerceAtMost(1f)
+                val burstCount = 18 + gem.tier.ordinal * 4
+                synchronized(pendingGemBursts) {
+                    pendingGemBursts.add(
+                        GemBurstEvent(
+                            gem.pos.x, gem.pos.y, gem.pos.z,
+                            gem.tier.r, gem.tier.g, gem.tier.b, burstCount
+                        )
+                    )
+                }
+                onGemCollected?.invoke(gem)
+            }
+        }
+    }
+
     fun getPlayerRank(): Int {
         val pProg = player.progress(track.totalLength)
         var rank = 1
@@ -530,7 +652,9 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
             bestTimeSec = bestTime,
             inWater = player.inWater,
             fogBoost = currentFogBoost,
-            trackType = track.type
+            trackType = track.type,
+            gemsCollected = raceGemsCollected,
+            gemCoins = raceGemCoins
         )
     }
 }

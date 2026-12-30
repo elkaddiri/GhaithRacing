@@ -61,6 +61,14 @@ class MainActivity : AppCompatActivity() {
             rewards.recordLiveSpeed(mph)
         }
 
+        engine.onGemCollected = { gem ->
+            audio.playGemChime(gem.tier.ordinal)
+            sensors.hapticTap((24L + gem.tier.ordinal * 12L).coerceAtMost(95L))
+            rewards.recordGemCollected(gem.tier)
+            hudView.showGemPopup(gem.tier)
+            hudView.updateRewards(rewards.getSnapshot())
+        }
+
         engine.onRaceFinished = { rank, raceTimeSec, stats ->
             val summary = rewards.recordRaceFinished(
                 rank = rank,

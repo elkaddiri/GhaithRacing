@@ -73,6 +73,7 @@ class GameRenderer(
     private lateinit var particleShader: ShaderProgram
     private lateinit var postShader: ShaderProgram
     private lateinit var plateShader: ShaderProgram
+    private lateinit var diamondShader: ShaderProgram
 
     private lateinit var skyMesh: GpuMesh
     private lateinit var terrainMesh: GpuMesh
@@ -82,8 +83,11 @@ class GameRenderer(
     private val rivalMeshes = ArrayList<GpuMesh>(6)
     private lateinit var wheelMesh: GpuMesh
     private lateinit var flagMesh: GpuMesh
+    private lateinit var diamondMesh: GpuMesh
+    private lateinit var diamondHaloMesh: GpuMesh
     private lateinit var quadMesh: GpuMesh
-    private val particles = ParticleSystem(960)
+    private val particles = ParticleSystem(1150)
+    private val gemBurstScratch = ArrayList<GameEngine.GemBurstEvent>(8)
 
     private lateinit var roadTex: ProceduralTextures.RoadTextures
     private lateinit var rockTex: ProceduralTextures.RockTextures
@@ -153,6 +157,7 @@ class GameRenderer(
         particleShader = ShaderProgram(Shaders.PARTICLE_VERT, Shaders.PARTICLE_FRAG, "particle")
         postShader = ShaderProgram(Shaders.POST_VERT, Shaders.POST_FRAG, "post")
         plateShader = ShaderProgram(Shaders.PLATE_VERT, Shaders.PLATE_FRAG, "plate")
+        diamondShader = ShaderProgram(Shaders.DIAMOND_VERT, Shaders.DIAMOND_FRAG, "diamond")
 
         // Generate 512x512 seamless PBR procedural textures + 2234-A-9 license plate
         roadTex = ProceduralTextures.createRoadTextures(512)
@@ -171,6 +176,8 @@ class GameRenderer(
         }
         wheelMesh = MeshBuilder.buildWheel()
         flagMesh = MeshBuilder.buildFlagCloth()
+        diamondMesh = MeshBuilder.buildDiamond()
+        diamondHaloMesh = MeshBuilder.buildDiamondHalo()
         quadMesh = MeshBuilder.buildFullscreenQuad()
         particles.initGL()
 
@@ -289,6 +296,13 @@ class GameRenderer(
         engine.ambientDaylight = sensors.ambientDaylight
 
         engine.step(dt)
+        engine.drainGemBursts(gemBurstScratch)
+        if (gemBurstScratch.isNotEmpty()) {
+            for (b in gemBurstScratch) {
+                particles.emitGemBurst(b.x, b.y, b.z, b.r, b.g, b.b, b.count)
+            }
+            gemBurstScratch.clear()
+        }
         emitCarParticles(dt)
         particles.update(dt)
 
@@ -674,6 +688,49 @@ class GameRenderer(
         plateShader.setInt("uPlateTex", 0)
         plateShader.setInt("uShadowMap", 5)
         platesMesh.draw()
+
+        // 2c-iii. Collectible Brilliant-Cut 3D Diamonds (Copper, Silver, Gold, Emerald, Sapphire, Ruby, Royal Diamond)
+        if (engine.gems.isNotEmpty()) {
+            diamondShader.use()
+            diamondShader.setMat4("uViewProj", viewProjMat)
+            diamondShader.setVec3("uCamPos", camPos.x, camPos.y, camPos.z)
+            diamondShader.setVec3("uSunDir", sunDir.x, sunDir.y, sunDir.z)
+            diamondShader.setVec3("uFogColor", tr.fogColor[0], tr.fogColor[1], tr.fogColor[2])
+            diamondShader.setFloat("uFogDensity", fogDensity)
+            diamondShader.setFloat("uFogBoost", fogBoost)
+            diamondShader.setFloat("uTime", engine.time)
+
+            for (gem in engine.gems) {
+                if (gem.collected) continue
+                val t = gem.tier
+                val bob = sin(engine.time * 3.1f + gem.phase) * 0.24f
+                val spin = engine.time * (1.85f + t.ordinal * 0.25f) + gem.phase
+                val s = t.scale
+                // Draw crisp faceted spinning diamond
+                MathUtil.setTransform(
+                    modelMat,
+                    gem.pos.x, gem.pos.y + bob, gem.pos.z,
+                    spin, 0.14f * sin(engine.time * 2.2f + gem.phase), 0f,
+                    s, s, s
+                )
+                diamondShader.setMat4("uModel", modelMat)
+                diamondShader.setVec3("uGemColor", t.r, t.g, t.b)
+                diamondShader.setFloat("uGlow", t.glow)
+                diamondMesh.draw()
+
+                // Draw glowing ground beacon ring right beneath the gem for easy targeting at high speed
+                val ringPulse = s * (0.95f + 0.14f * sin(engine.time * 4.5f + gem.phase))
+                MathUtil.setTransform(
+                    modelMat,
+                    gem.pos.x, gem.pos.y - 1.24f, gem.pos.z,
+                    -spin * 0.6f, 0f, 0f,
+                    ringPulse, 1f, ringPulse
+                )
+                diamondShader.setMat4("uModel", modelMat)
+                diamondShader.setFloat("uGlow", t.glow * 0.72f)
+                diamondHaloMesh.draw()
+            }
+        }
 
         // 2d. Wind-Simulated Tattered Flags with Backlit Subsurface Scattering (SSS)
         GLES30.glDisable(GLES30.GL_CULL_FACE)

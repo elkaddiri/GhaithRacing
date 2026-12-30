@@ -28,7 +28,9 @@ data class RaceStats(
     val boostSec: Float,
     val maxSpeedMph: Int,
     val usedSensors: Boolean,
-    val usedWheel: Boolean
+    val usedWheel: Boolean,
+    val gemsCollected: Int = 0,
+    val gemCoins: Int = 0
 )
 
 data class RaceRewardSummary(
@@ -39,6 +41,8 @@ data class RaceRewardSummary(
     val waterBonus: Int,
     val recordBonus: Int,
     val controlBonus: Int,
+    val gemCount: Int,
+    val gemBonus: Int,
     val achievementBonus: Int,
     val totalEarned: Int,
     val isNewRecord: Boolean,
@@ -58,6 +62,7 @@ data class RewardsSnapshot(
     val maxSpeedMph: Int = 0,
     val bestRank: Int = 0,
     val winStreak: Int = 0,
+    val totalGems: Int = 0,
     val unlockedIds: Set<String> = emptySet(),
     val driverRank: DriverRank = RewardsManager.RANK_TIERS.first(),
     val tracksWonCount: Int = 0,
@@ -91,6 +96,9 @@ class RewardsManager(context: Context) {
     private var totalOvertakes = prefs.getInt(KEY_OVERTAKES, 0)
     private var totalWater = prefs.getInt(KEY_WATER, 0)
     private var totalBoostSec = prefs.getFloat(KEY_BOOST_SEC, 0f)
+    private var totalGems = prefs.getInt(KEY_GEMS, 0)
+    private var goldPlusGems = prefs.getInt(KEY_GOLD_PLUS_GEMS, 0)
+    private var royalDiamonds = prefs.getInt(KEY_ROYAL_DIAMONDS, 0)
     private var maxSpeedMph = prefs.getInt(KEY_MAX_MPH, 0)
     private var bestRank = prefs.getInt(KEY_BEST_RANK, 0)
     private var winStreak = prefs.getInt(KEY_WIN_STREAK, 0)
@@ -159,6 +167,19 @@ class RewardsManager(context: Context) {
     }
 
     @Synchronized
+    fun recordGemCollected(tier: GemTier) {
+        totalCoins += tier.coinValue
+        totalGems++
+        if (tier.ordinal >= GemTier.GOLD.ordinal) goldPlusGems++
+        if (tier == GemTier.DIAMOND) royalDiamonds++
+
+        if (totalGems >= 10) unlockAchievementLocked("GEM_COLLECTOR")
+        if (goldPlusGems >= 5) unlockAchievementLocked("GOLD_RUSH")
+        if (royalDiamonds >= 1) unlockAchievementLocked("ROYAL_DIAMOND")
+        saveLocked()
+    }
+
+    @Synchronized
     fun recordRaceFinished(rank: Int, raceTimeSec: Float, stats: RaceStats): RaceRewardSummary {
         val newUnlocks = ArrayList<AchievementDef>()
 
@@ -202,7 +223,7 @@ class RewardsManager(context: Context) {
             prefs.edit().putFloat("best_time_${stats.trackType.name}", raceTimeSec).apply()
         }
 
-        // Race reward coin calculation
+        // Race reward coin calculation (note: gem coins were already credited live when picked up!)
         val positionPrize = when (rank) {
             1 -> 300
             2 -> 220
@@ -238,11 +259,14 @@ class RewardsManager(context: Context) {
         tryUnlock("CAMERA_PRO", Integer.bitCount(camerasUsedMask) >= CameraMode.values().size)
         tryUnlock("OVERTAKE_10", totalOvertakes >= 10)
         tryUnlock("VETERAN_10", totalRaces >= 10)
+        tryUnlock("GEM_COLLECTOR", totalGems >= 10)
+        tryUnlock("GOLD_RUSH", goldPlusGems >= 5)
+        tryUnlock("ROYAL_DIAMOND", royalDiamonds >= 1)
 
         val achievementBonus = newUnlocks.sumOf { it.coinReward }
         saveLocked()
 
-        val totalEarned = positionPrize + overtakeBonus + waterBonus + recordBonus + controlBonus + achievementBonus
+        val totalEarned = positionPrize + overtakeBonus + waterBonus + recordBonus + controlBonus + stats.gemCoins + achievementBonus
         val summary = RaceRewardSummary(
             rank = rank,
             medal = medal,
@@ -251,6 +275,8 @@ class RewardsManager(context: Context) {
             waterBonus = waterBonus,
             recordBonus = recordBonus,
             controlBonus = controlBonus,
+            gemCount = stats.gemsCollected,
+            gemBonus = stats.gemCoins,
             achievementBonus = achievementBonus,
             totalEarned = totalEarned,
             isNewRecord = isNewRecord,
@@ -285,6 +311,7 @@ class RewardsManager(context: Context) {
         maxSpeedMph = maxSpeedMph,
         bestRank = bestRank,
         winStreak = winStreak,
+        totalGems = totalGems,
         unlockedIds = unlockedIds.toSet(),
         driverRank = computeRank(totalCoins),
         tracksWonCount = Integer.bitCount(tracksWonMask),
@@ -305,6 +332,9 @@ class RewardsManager(context: Context) {
             .putInt(KEY_OVERTAKES, totalOvertakes)
             .putInt(KEY_WATER, totalWater)
             .putFloat(KEY_BOOST_SEC, totalBoostSec)
+            .putInt(KEY_GEMS, totalGems)
+            .putInt(KEY_GOLD_PLUS_GEMS, goldPlusGems)
+            .putInt(KEY_ROYAL_DIAMONDS, royalDiamonds)
             .putInt(KEY_MAX_MPH, maxSpeedMph)
             .putInt(KEY_BEST_RANK, bestRank)
             .putInt(KEY_WIN_STREAK, winStreak)
@@ -347,6 +377,9 @@ class RewardsManager(context: Context) {
         private const val KEY_OVERTAKES = "overtakes"
         private const val KEY_WATER = "water"
         private const val KEY_BOOST_SEC = "boost_sec"
+        private const val KEY_GEMS = "gems"
+        private const val KEY_GOLD_PLUS_GEMS = "gold_plus_gems"
+        private const val KEY_ROYAL_DIAMONDS = "royal_diamonds"
         private const val KEY_MAX_MPH = "max_mph"
         private const val KEY_BEST_RANK = "best_rank"
         private const val KEY_WIN_STREAK = "win_streak"
@@ -378,7 +411,10 @@ class RewardsManager(context: Context) {
             AchievementDef("BIOME_CHAMP", "👑", "ملك التضاريس", "Terrain King", "فز في 3 مضامير مختلفة", 450),
             AchievementDef("CAMERA_PRO", "🎬", "المخرج المحترف", "Film Director", "جرّب جميع الكاميرات الـ 6", 180),
             AchievementDef("OVERTAKE_10", "💨", "متجاوز الخصوم", "Overtaker", "تجاوز 10 متسابقين", 200),
-            AchievementDef("VETERAN_10", "🛡️", "سائق ديفندر خبير", "Defender Veteran", "أكمل 10 سباقات", 400)
+            AchievementDef("VETERAN_10", "🛡️", "سائق ديفندر خبير", "Defender Veteran", "أكمل 10 سباقات", 400),
+            AchievementDef("GEM_COLLECTOR", "💎", "جامع الماسات", "Gem Collector", "التقط 10 ماسات أثناء السباق", 150),
+            AchievementDef("GOLD_RUSH", "✨", "حمّى الذهب", "Gold Rush", "التقط 5 ماسات ذهبية أو أعلى", 250),
+            AchievementDef("ROYAL_DIAMOND", "💠", "صائد الألماس الملكي", "Royal Hunter", "التقط الألماسة الملكية النادرة", 400)
         )
     }
 }

@@ -1013,4 +1013,78 @@ void main() {
     fragColor = vec4(col, 1.0);
 }
 """
+
+    /**
+     * 9. Brilliant-cut 3D Diamond Shader: crisp flat facets, sky reflection, Fresnel rainbow edge & HDR bloom sparkle.
+     */
+    const val DIAMOND_VERT = """#version 300 es
+precision highp float;
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aNormal;
+
+uniform mat4 uModel;
+uniform mat4 uViewProj;
+
+out vec3 vWorldPos;
+out vec3 vWorldNormal;
+
+void main() {
+    vec4 wp = uModel * vec4(aPos, 1.0);
+    vWorldPos = wp.xyz;
+    vWorldNormal = normalize(mat3(uModel) * aNormal);
+    gl_Position = uViewProj * wp;
+}
+"""
+
+    const val DIAMOND_FRAG = """#version 300 es
+precision highp float;
+in vec3 vWorldPos;
+in vec3 vWorldNormal;
+
+uniform vec3 uCamPos;
+uniform vec3 uSunDir;
+uniform vec3 uGemColor;
+uniform float uGlow;
+uniform float uTime;
+uniform vec3 uFogColor;
+uniform float uFogDensity;
+uniform float uFogBoost;
+
+out vec4 fragColor;
+
+$PBR_COMMON
+
+void main() {
+    vec3 N = normalize(vWorldNormal);
+    vec3 V = normalize(uCamPos - vWorldPos);
+    vec3 L = normalize(uSunDir);
+
+    vec3 baseCol = toLinear(uGemColor);
+    float ndv = max(dot(N, V), 0.0);
+    float fresnel = pow(1.0 - ndv, 2.6);
+
+    // Sharp crystal facet specular & secondary opposing fill glint
+    vec3 H = normalize(L + V);
+    float spec = pow(max(dot(N, H), 0.0), 96.0);
+    float fillSpec = pow(max(dot(N, normalize(vec3(-L.x, 0.75, -L.z) + V)), 0.0), 38.0);
+
+    vec3 R = reflect(-V, N);
+    vec3 envRefl = envSkyColor(R, L, uFogBoost) * (0.45 + 0.95 * fresnel);
+
+    // Subtle internal shimmer & pulsing HDR radiance so rarer gems trigger gorgeous bloom!
+    float shimmer = 0.85 + 0.25 * sin(uTime * 5.2 + vWorldPos.x * 2.1 + vWorldPos.z * 1.7);
+    float coreLight = 0.55 + 0.70 * max(dot(N, L), 0.0);
+    vec3 col = baseCol * coreLight * (1.05 + uGlow * 0.62) * shimmer;
+    col += mix(baseCol, vec3(1.0), 0.68) * (spec * 3.8 + fillSpec * 1.15);
+    col += envRefl * mix(baseCol, vec3(1.0), 0.45) * 0.82;
+    // Bright crisp rim halo for high visibility against sunlit desert & canyon walls
+    col += mix(baseCol, vec3(1.0), 0.50) * fresnel * (0.85 + uGlow * 0.70);
+
+    float dist = length(vWorldPos - uCamPos);
+    float fogFactor = clamp(1.0 - exp(-dist * uFogDensity * 0.55 * (1.0 + 0.5 * uFogBoost)), 0.0, 0.76);
+    col = mix(col, uFogColor, fogFactor);
+
+    fragColor = vec4(col, 1.0);
+}
+"""
 }

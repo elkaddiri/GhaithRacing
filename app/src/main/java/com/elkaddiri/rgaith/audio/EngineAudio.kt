@@ -18,12 +18,30 @@ class EngineAudio {
     @Volatile private var inWater = false
     @Volatile private var muted = false
 
+    // One-shot sparkling gem chime synthesized cleanly on the audio thread
+    @Volatile private var chimeTrigger = 0
+    @Volatile private var chimeBaseFreq = 880.0
+
     private var thread: Thread? = null
 
     fun setParams(speedNorm: Float, isBoosting: Boolean, isInWater: Boolean, isActive: Boolean) {
         rpmNorm = if (isActive) speedNorm.coerceIn(0f, 1.3f) else 0.08f
         boosting = isBoosting && isActive
         inWater = isInWater && isActive
+    }
+
+    fun playGemChime(tierOrdinal: Int) {
+        // Ascending musical pentatonic scale from Copper up to Royal Pure Diamond
+        chimeBaseFreq = when (tierOrdinal) {
+            0 -> 587.33 // D5 Copper
+            1 -> 659.25 // E5 Silver
+            2 -> 783.99 // G5 Gold
+            3 -> 880.00 // A5 Emerald
+            4 -> 987.77 // B5 Sapphire
+            5 -> 1174.66 // D6 Ruby
+            else -> 1318.51 // E6 Royal Diamond
+        }
+        chimeTrigger++
     }
 
     fun toggleMute(): Boolean {
@@ -65,6 +83,12 @@ class EngineAudio {
             val rng = Random(7)
             var phase = 0.0
             var boostPhase = 0.0
+            var lastChimeTrigger = chimeTrigger
+            var chimeSamplesLeft = 0
+            var chimeTotalSamples = 1
+            var chimePhase1 = 0.0
+            var chimePhase2 = 0.0
+            var chimeFreq = 880.0
             try {
                 track.play()
                 while (running) {
@@ -73,6 +97,15 @@ class EngineAudio {
                         track.write(pcm, 0, pcm.size)
                         continue
                     }
+                    if (chimeTrigger != lastChimeTrigger) {
+                        lastChimeTrigger = chimeTrigger
+                        chimeFreq = chimeBaseFreq
+                        chimeTotalSamples = (sampleRate * 0.28).toInt()
+                        chimeSamplesLeft = chimeTotalSamples
+                        chimePhase1 = 0.0
+                        chimePhase2 = 0.0
+                    }
+
                     val baseFreq = 46.0 + rpmNorm * 92.0 + if (boosting) 28.0 else 0.0
                     val step = (2.0 * PI * baseFreq) / sampleRate
                     val boostStep = (2.0 * PI * (420.0 + rpmNorm * 320.0)) / sampleRate
@@ -91,6 +124,15 @@ class EngineAudio {
                         }
                         if (inWater) {
                             sample += (rng.nextDouble() - 0.5) * 0.16
+                        }
+                        if (chimeSamplesLeft > 0) {
+                            val env = chimeSamplesLeft.toDouble() / chimeTotalSamples.toDouble()
+                            val env2 = env * env
+                            val fMult = if (env < 0.62) 1.5 else 1.0 // Sparkling fifth arpeggio!
+                            chimePhase1 += (2.0 * PI * chimeFreq * fMult) / sampleRate
+                            chimePhase2 += (2.0 * PI * chimeFreq * fMult * 2.0) / sampleRate
+                            sample += (sin(chimePhase1) * 0.28 + sin(chimePhase2) * 0.11) * env2
+                            chimeSamplesLeft--
                         }
                         pcm[i] = (sample.coerceIn(-0.9, 0.9) * 32767.0).toInt().toShort()
                     }

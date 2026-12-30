@@ -1230,4 +1230,78 @@ object MeshBuilder {
         }
         return uploadInterleaved(out.toArray(), 5, listOf(3, 2))
     }
+
+    /**
+     * Brilliant-cut 8-sided faceted 3D diamond gem (flat facet normals for crisp crystal glints!).
+     * Layout: pos(3), normal(3).
+     */
+    fun buildDiamond(): GpuMesh {
+        val out = FloatList(8 * 6 * 3 * 6)
+        val sides = 8
+        val tableY = 0.56f
+        val tableR = 0.42f
+        val girdleTopY = 0.22f
+        val girdleBotY = 0.12f
+        val girdleR = 0.70f
+        val culet = Vec3(0f, -0.82f, 0f)
+        val tableCenter = Vec3(0f, tableY, 0f)
+
+        fun pushFacet(p1: Vec3, p2: Vec3, p3: Vec3) {
+            val n = p2.sub(p1).cross(p3.sub(p1)).normalized()
+            out.add(p1.x); out.add(p1.y); out.add(p1.z); out.add(n.x); out.add(n.y); out.add(n.z)
+            out.add(p2.x); out.add(p2.y); out.add(p2.z); out.add(n.x); out.add(n.y); out.add(n.z)
+            out.add(p3.x); out.add(p3.y); out.add(p3.z); out.add(n.x); out.add(n.y); out.add(n.z)
+        }
+
+        val tbl = Array(sides) { i ->
+            val a = (i.toFloat() / sides) * 2f * PI.toFloat()
+            Vec3(cos(a) * tableR, tableY, sin(a) * tableR)
+        }
+        val gTop = Array(sides) { i ->
+            val a = ((i.toFloat() + 0.5f) / sides) * 2f * PI.toFloat()
+            Vec3(cos(a) * girdleR, girdleTopY, sin(a) * girdleR)
+        }
+        val gBot = Array(sides) { i ->
+            val a = ((i.toFloat() + 0.5f) / sides) * 2f * PI.toFloat()
+            Vec3(cos(a) * girdleR, girdleBotY, sin(a) * girdleR)
+        }
+
+        for (i in 0 until sides) {
+            val j = (i + 1) % sides
+            // Top octagonal table (CCW facing +Y)
+            pushFacet(tableCenter, tbl[j], tbl[i])
+            // Crown facets (table -> girdleTop)
+            pushFacet(tbl[i], tbl[j], gTop[i])
+            pushFacet(tbl[j], gTop[j], gTop[i])
+            // Girdle side bevel
+            pushFacet(gTop[i], gTop[j], gBot[i])
+            pushFacet(gTop[j], gBot[j], gBot[i])
+            // Deep pavilion tapering down to sharp culet
+            pushFacet(gBot[i], gBot[j], culet)
+        }
+        return uploadInterleaved(out.toArray(), 6, listOf(3, 3))
+    }
+
+    /**
+     * Flat thin glowing ring placed beneath collectible diamonds for instant readability at high speed.
+     * Layout: pos(3), normal(3).
+     */
+    fun buildDiamondHalo(innerR: Float = 0.72f, outerR: Float = 0.96f, segs: Int = 20): GpuMesh {
+        val out = FloatList(segs * 6 * 6)
+        for (i in 0 until segs) {
+            val a0 = (i.toFloat() / segs) * 2f * PI.toFloat()
+            val a1 = ((i + 1).toFloat() / segs) * 2f * PI.toFloat()
+            val c0 = cos(a0); val s0 = sin(a0)
+            val c1 = cos(a1); val s1 = sin(a1)
+            val i0 = Vec3(c0 * innerR, 0f, s0 * innerR)
+            val o0 = Vec3(c0 * outerR, 0f, s0 * outerR)
+            val i1 = Vec3(c1 * innerR, 0f, s1 * innerR)
+            val o1 = Vec3(c1 * outerR, 0f, s1 * outerR)
+            for (v in listOf(i0, o1, o0, i0, i1, o1)) {
+                out.add(v.x); out.add(v.y); out.add(v.z)
+                out.add(0f); out.add(1f); out.add(0f)
+            }
+        }
+        return uploadInterleaved(out.toArray(), 6, listOf(3, 3))
+    }
 }

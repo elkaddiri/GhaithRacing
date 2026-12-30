@@ -114,6 +114,34 @@ class ParticleSystem(private val maxParticles: Int = 520) {
         ca[i] = 0.85f
     }
 
+    /**
+     * Color-matched crystalline sparkle explosion when collecting a diamond pickup!
+     */
+    fun emitGemBurst(x: Float, y: Float, z: Float, r: Float, g: Float, b: Float, count: Int = 22) {
+        for (k in 0 until count) {
+            val i = cursor
+            cursor = (cursor + 1) % maxParticles
+            val ang = rng.nextFloat() * (Math.PI.toFloat() * 2f)
+            val spd = 2.8f + rng.nextFloat() * 6.8f
+            px[i] = x + (rng.nextFloat() - 0.5f) * 0.4f
+            py[i] = y + (rng.nextFloat() - 0.5f) * 0.4f
+            pz[i] = z + (rng.nextFloat() - 0.5f) * 0.4f
+            vx[i] = kotlin.math.cos(ang) * spd
+            vy[i] = 2.4f + rng.nextFloat() * 5.2f
+            vz[i] = kotlin.math.sin(ang) * spd
+            val l = 0.40f + rng.nextFloat() * 0.45f
+            life[i] = l
+            maxLife[i] = l
+            size[i] = 1.6f + rng.nextFloat() * 2.4f
+            // Blend half pure white sparks with half rich gem color!
+            val whiteMix = if (k % 3 == 0) 0.72f else 0.12f
+            cr[i] = r + (1f - r) * whiteMix
+            cg[i] = g + (1f - g) * whiteMix
+            cb[i] = b + (1f - b) * whiteMix
+            ca[i] = 0.95f
+        }
+    }
+
     fun update(dt: Float) {
         for (i in 0 until maxParticles) {
             if (life[i] <= 0f) continue

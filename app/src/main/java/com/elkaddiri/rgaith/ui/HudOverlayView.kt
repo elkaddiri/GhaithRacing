@@ -13,6 +13,7 @@ import android.net.Uri
 import android.view.MotionEvent
 import android.view.View
 import com.elkaddiri.rgaith.game.AchievementDef
+import com.elkaddiri.rgaith.game.GemTier
 import com.elkaddiri.rgaith.game.HudSnapshot
 import com.elkaddiri.rgaith.game.RaceRewardSummary
 import com.elkaddiri.rgaith.game.RaceState
@@ -129,6 +130,10 @@ class HudOverlayView(context: Context) : View(context) {
     private var rewardToastText: String? = null
     private var rewardToastUntilMs = 0L
 
+    private var gemPopupText: String? = null
+    private var gemPopupColor: Int = Color.rgb(255, 212, 72)
+    private var gemPopupUntilMs = 0L
+
     private var currentCamMode: CameraMode = CameraMode.CHASE
     private var camBannerUntilMs = 0L
 
@@ -173,6 +178,18 @@ class HudOverlayView(context: Context) : View(context) {
             rewardToastUntilMs = System.currentTimeMillis() + 4200L
             postInvalidateOnAnimation()
         }
+    }
+
+    fun showGemPopup(tier: GemTier) {
+        val nitroPct = (tier.nitroBonus * 100f).toInt()
+        gemPopupText = if (nitroPct >= 10) {
+            "💎 ${tier.labelAr} +${tier.coinValue}  ⚡+$nitroPct%"
+        } else {
+            "💎 ${tier.labelAr} +${tier.coinValue}"
+        }
+        gemPopupColor = tier.argb
+        gemPopupUntilMs = System.currentTimeMillis() + 1450L
+        postInvalidateOnAnimation()
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -328,7 +345,7 @@ class HudOverlayView(context: Context) : View(context) {
         canvas.drawText("Developed by Mourad El kaddiri · elkaddirimourad@gmail.com", w * 0.5f, h * 0.946f, subPaint)
         subPaint.textSize = 10f * dp
         subPaint.color = Color.argb(180, 255, 224, 178)
-        canvas.drawText("com.elkaddiri.rgaith · v1.0.6", w * 0.5f, h * 0.970f, subPaint)
+        canvas.drawText("com.elkaddiri.rgaith · v1.0.7", w * 0.5f, h * 0.970f, subPaint)
         subPaint.color = Color.argb(235, 255, 224, 178)
 
         // Interactive Track Biome Selector Bar right above RACE button!
@@ -534,6 +551,49 @@ class HudOverlayView(context: Context) : View(context) {
             val bty = tmpRect.centerY() - (titlePaint.descent() + titlePaint.ascent()) * 0.5f
             canvas.drawText("${currentCamMode.labelAr} · ${currentCamMode.labelEn}", tmpRect.centerX(), bty, titlePaint)
             titlePaint.color = prevColor
+        }
+
+        // Live diamond counter pill (placed below CAL when sensors ON so zero overlap on 360dp screens!)
+        val gemPillTop = if (sensorInfo.enabled) 108f * dp else 72f * dp
+        tmpRect.set(16f * dp, gemPillTop, 114f * dp, gemPillTop + 26f * dp)
+        fillPaint.color = Color.argb(122, 22, 16, 26)
+        canvas.drawRoundRect(tmpRect, 13f * dp, 13f * dp, fillPaint)
+        strokePaint.color = Color.argb(150, 145, 225, 255)
+        canvas.drawRoundRect(tmpRect, 13f * dp, 13f * dp, strokePaint)
+        titlePaint.textSize = 11f * dp
+        val gpY = tmpRect.centerY() - (titlePaint.descent() + titlePaint.ascent()) * 0.5f
+        canvas.drawText("💎 ${snap.gemsCollected} · +${snap.gemCoins}", tmpRect.centerX(), gpY, titlePaint)
+
+        // Color-matched floating pickup popup when a diamond is grabbed
+        val gText = gemPopupText
+        if (gText != null) {
+            val gRemain = gemPopupUntilMs - nowMs
+            if (gRemain <= 0L) {
+                gemPopupText = null
+            } else {
+                val gAlpha = (gRemain / 400f).coerceIn(0f, 1f)
+                val rise = (1f - (gRemain / 1450f).coerceIn(0f, 1f)) * 18f * dp
+                val prevTitleCol = titlePaint.color
+                titlePaint.textSize = 13.5f * dp
+                val gw = (titlePaint.measureText(gText) + 34f * dp).coerceAtLeast(160f * dp)
+                val gh = 32f * dp
+                val gy = h * 0.305f - rise
+                tmpRect.set((w - gw) * 0.5f, gy, (w + gw) * 0.5f, gy + gh)
+                fillPaint.color = Color.argb((195 * gAlpha).toInt(), 22, 14, 10)
+                canvas.drawRoundRect(tmpRect, 16f * dp, 16f * dp, fillPaint)
+                strokePaint.color = Color.argb(
+                    (230 * gAlpha).toInt(),
+                    Color.red(gemPopupColor), Color.green(gemPopupColor), Color.blue(gemPopupColor)
+                )
+                canvas.drawRoundRect(tmpRect, 16f * dp, 16f * dp, strokePaint)
+                titlePaint.color = Color.argb(
+                    (255 * gAlpha).toInt(),
+                    Color.red(gemPopupColor), Color.green(gemPopupColor), Color.blue(gemPopupColor)
+                )
+                val gty = tmpRect.centerY() - (titlePaint.descent() + titlePaint.ascent()) * 0.5f
+                canvas.drawText(gText, tmpRect.centerX(), gty, titlePaint)
+                titlePaint.color = prevTitleCol
+            }
         }
 
         // When hardware sensors are ON: show CAL zero button, compass azimuth, and live tilt bar!
@@ -808,7 +868,7 @@ class HudOverlayView(context: Context) : View(context) {
 
         val cw = minOf(w - 32f * dp, 344f * dp)
         val hasNewAch = (summary?.newlyUnlocked?.isNotEmpty() == true)
-        val ch = (if (hasNewAch) 458f else 412f) * dp
+        val ch = (if (hasNewAch) 480f else 434f) * dp
         val left = (w - cw) * 0.5f
         val top = (h - ch) * 0.5f
         tmpRect.set(left, top, left + cw, top + ch)
@@ -837,8 +897,8 @@ class HudOverlayView(context: Context) : View(context) {
             val rowLeft = left + 22f * dp
             val rowRight = left + cw - 22f * dp
             val rowBgTop = y
-            val rowCount = if (summary.achievementBonus > 0) 4 else 3
-            val rowBgBottom = rowBgTop + (rowCount * 24f + 46f) * dp
+            val rowCount = if (summary.achievementBonus > 0) 5 else 4
+            val rowBgBottom = rowBgTop + (rowCount * 23f + 46f) * dp
             tmpRect.set(rowLeft, rowBgTop, rowRight, rowBgBottom)
             fillPaint.color = Color.argb(120, 18, 9, 4)
             canvas.drawRoundRect(tmpRect, 14f * dp, 14f * dp, fillPaint)
@@ -852,13 +912,14 @@ class HudOverlayView(context: Context) : View(context) {
                 canvas.drawText(label, rowRight - 14f * dp, ry, labelPaint)
                 labelPaint.textAlign = Paint.Align.LEFT
                 canvas.drawText(valStr, rowLeft + 14f * dp, ry, labelPaint)
-                ry += 23f * dp
+                ry += 22.5f * dp
             }
 
             drawRow("جائزة المركز", "+${summary.positionPrize}")
             val perfSum = summary.overtakeBonus + summary.waterBonus + summary.recordBonus
             drawRow("مكافأة الأداء والتجاوز", "+$perfSum")
             drawRow("مكافأة التحكم", "+${summary.controlBonus}")
+            drawRow("💎 الماسات الملتقطة (${summary.gemCount})", "+${summary.gemBonus}", Color.rgb(148, 236, 255))
             if (summary.achievementBonus > 0) {
                 drawRow("استحقاقات جديدة (${summary.newlyUnlocked.size})", "+${summary.achievementBonus}", Color.rgb(255, 214, 96))
             }

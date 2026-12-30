@@ -1,7 +1,7 @@
 # GHAITH — غيث (3D Desert Canyon Racing)
 
 **Package:** `com.elkaddiri.rgaith`  
-**Version:** `1.0.6` (`minSdk 24` · `targetSdk 35` · OpenGL ES 3.0)
+**Version:** `1.0.7` (`minSdk 24` · `targetSdk 35` · OpenGL ES 3.0)
 
 ## المطور / Developer
 - **من تطوير:** مراد الكديري
@@ -10,12 +10,12 @@
 - **لفائدة:** غيث
 
 ## Download / تحميل التطبيق
-- **Android APK (جاهز للتثبيت المباشر على الهاتف — v1.0.6):**  
-  [GHAITH-v1.0.6-debug.apk](https://github.com/elkaddiri/GhaithRacing/raw/main/releases/GHAITH-v1.0.6-debug.apk)
-- **Release APK (غير موقّع — v1.0.6):**  
-  [GHAITH-v1.0.6-release-unsigned.apk](https://github.com/elkaddiri/GhaithRacing/raw/main/releases/GHAITH-v1.0.6-release-unsigned.apk)
-- **Google Play Bundle (AAB — v1.0.6):**  
-  [GHAITH-v1.0.6-release.aab](https://github.com/elkaddiri/GhaithRacing/raw/main/releases/GHAITH-v1.0.6-release.aab)
+- **Android APK (جاهز للتثبيت المباشر على الهاتف — v1.0.7):**  
+  [GHAITH-v1.0.7-debug.apk](https://github.com/elkaddiri/GhaithRacing/raw/main/releases/GHAITH-v1.0.7-debug.apk)
+- **Release APK (غير موقّع — v1.0.7):**  
+  [GHAITH-v1.0.7-release-unsigned.apk](https://github.com/elkaddiri/GhaithRacing/raw/main/releases/GHAITH-v1.0.7-release-unsigned.apk)
+- **Google Play Bundle (AAB — v1.0.7):**  
+  [GHAITH-v1.0.7-release.aab](https://github.com/elkaddiri/GhaithRacing/raw/main/releases/GHAITH-v1.0.7-release.aab)
 
 3D off-road desert canyon racing game for Android featuring a classic **Land Rover Defender 110** (license plate **`2234-A-9`**) racing against **11 AI desert rivals (12 racers total)** across **5 selectable 3D biomes**:
 - **كانيون · CANYON** — Red-rock sandstone canyon, oasis river caustics & mesas
@@ -24,10 +24,20 @@
 - **طرق وعرة · OFF-ROAD** — Rough bumpy mud rally trail, 3 river crossings & mossy rocks
 - **الساحل · COASTAL** — Coastal cliffs bordering a wide shimmering turquoise ocean
 
+## Collectible 3D Diamonds / الماسات المتنوعة
+42 spinning brilliant-cut 3D diamonds with glowing ground beacon rings spawn on every track across **7 value & color tiers** (with sparkle bursts, ascending chime audio, nitro refills & instant coin credit):
+- **نحاسية · Copper** (`+10 🪙`, `+3% Nitro`)
+- **فضية · Silver** (`+25 🪙`, `+6% Nitro`)
+- **ذهبية · Gold** (`+50 🪙`, `+12% Nitro`)
+- **زمردية · Emerald** (`+80 🪙`, `+18% Nitro`)
+- **ياقوت أزرق · Sapphire** (`+120 🪙`, `+25% Nitro`)
+- **ياقوت أحمر · Ruby** (`+200 🪙`, `+40% Nitro`)
+- **ألماسة ملكية · Royal Diamond** (`+350 🪙`, `+60% Nitro`)
+
 ## Awards, Trophies & Rewards / الجوائز والاستحقاقات والمكافآت
 - **Persistent Progression (`RewardsManager`):** Coins, medals (`🥇 🥈 🥉`), per-track personal records, win streaks & **6 Driver Ranks** (من *مبتدئ* إلى *أسطورة غيث*).
 - **Daily Login Bonus:** Automatic daily streak reward (`+150` up to `+360` coins) upon launching the app.
-- **12 Unlockable Achievements:** First Run, Podium Finish, Champion, Hat-Trick (3-win streak), Speed Demon (`118+ mph`), Nitro Master, Splash Master, Globe Trotter (all 5 tracks), Terrain King (win 3 biomes), Film Director (all 6 cameras), Overtaker, and Defender Veteran — with live golden unlock toasts & detailed finish-screen coin breakdown!
+- **15 Unlockable Achievements:** Includes 3 diamond achievements (*Gem Collector*, *Gold Rush*, *Royal Hunter*) plus First Run, Podium Finish, Champion, Hat-Trick (3-win streak), Speed Demon (`118+ mph`), Nitro Master, Splash Master, Globe Trotter, Terrain King, Film Director, Overtaker, and Defender Veteran.
 
 ## Controls / التحكم
 - **Circular Steering Wheel (مقود دائري افتراضي):** Smooth multi-touch Defender-style wheel with ±110° rotation, amber alignment stripe, live steer arc, self-centering return, and simultaneous `NITRO`/`BRK` support — ideal when sensors are OFF (also works as instant manual override when sensors are ON!).
