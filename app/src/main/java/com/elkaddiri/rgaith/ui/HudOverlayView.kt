@@ -44,6 +44,7 @@ class HudOverlayView(context: Context) : View(context) {
     var onToggleMute: (() -> Boolean)? = null
     var onToggleSensors: (() -> Boolean)? = null
     var onCalibrateSensors: (() -> Unit)? = null
+    var onInvertSensorSteer: (() -> Boolean)? = null
     var onCycleCamera: (() -> CameraMode)? = null
     var onPrevTrack: (() -> Unit)? = null
     var onNextTrack: (() -> Unit)? = null
@@ -99,6 +100,7 @@ class HudOverlayView(context: Context) : View(context) {
     private val muteBtnRect = RectF()
     private val sensBtnRect = RectF()
     private val calBtnRect = RectF()
+    private val invertBtnRect = RectF()
     private val camBtnRect = RectF()
     private val titleSensBtnRect = RectF()
     private val aboutBtnRect = RectF()
@@ -260,6 +262,7 @@ class HudOverlayView(context: Context) : View(context) {
         sensBtnRect.set(w - 170 * dp, 24 * dp, w - 116 * dp, 66 * dp)
         calBtnRect.set(16 * dp, 72 * dp, 84 * dp, 102 * dp)
         camBtnRect.set(w - 98 * dp, 72 * dp, w - 16 * dp, 102 * dp)
+        invertBtnRect.set(w - 98 * dp, 108 * dp, w - 16 * dp, 134 * dp)
 
         wheelRadius = 64f * dp
         wheelCx = 86f * dp
@@ -380,7 +383,7 @@ class HudOverlayView(context: Context) : View(context) {
         canvas.drawText("Developed by Mourad El kaddiri · elkaddirimourad@gmail.com", w * 0.5f, h * 0.946f, subPaint)
         subPaint.textSize = 10f * dp
         subPaint.color = Color.argb(180, 255, 224, 178)
-        canvas.drawText("com.elkaddiri.rgaith · v1.3.0", w * 0.5f, h * 0.970f, subPaint)
+        canvas.drawText("com.elkaddiri.rgaith · v1.3.1", w * 0.5f, h * 0.970f, subPaint)
         subPaint.color = Color.argb(235, 255, 224, 178)
 
         // Interactive Track Biome Selector Bar right above RACE button (10 selectable biomes!)
@@ -561,7 +564,7 @@ class HudOverlayView(context: Context) : View(context) {
             val ow = 152f * dp
             val oh = 24f * dp
             val ox = (w - ow) * 0.5f
-            val oy = barY + barH + 8f * dp
+            val oy = if (sensorInfo.enabled) 128f * dp else (barY + barH + 8f * dp)
             tmpRect.set(ox, oy, ox + ow, oy + oh)
             fillPaint.color = if (snap.isOpenWorld) Color.argb(165, 18, 92, 62) else Color.argb(165, 138, 66, 18)
             canvas.drawRoundRect(tmpRect, 12f * dp, 12f * dp, fillPaint)
@@ -685,6 +688,15 @@ class HudOverlayView(context: Context) : View(context) {
             titlePaint.textSize = 11f * dp
             val cy = calBtnRect.centerY() - (titlePaint.descent() + titlePaint.ascent()) * 0.5f
             canvas.drawText("CAL ⌖", calBtnRect.centerX(), cy, titlePaint)
+
+            // Quick 1-tap sensor steering direction invert toggle (⇄ عكس)
+            fillPaint.color = if (sensorInfo.invertSteer) Color.argb(175, 204, 114, 28) else Color.argb(115, 25, 12, 6)
+            canvas.drawRoundRect(invertBtnRect, 11f * dp, 11f * dp, fillPaint)
+            strokePaint.color = if (sensorInfo.invertSteer) Color.argb(220, 255, 224, 140) else Color.argb(135, 255, 228, 182)
+            canvas.drawRoundRect(invertBtnRect, 11f * dp, 11f * dp, strokePaint)
+            titlePaint.textSize = 10.5f * dp
+            val ivy = invertBtnRect.centerY() - (titlePaint.descent() + titlePaint.ascent()) * 0.5f
+            canvas.drawText(if (sensorInfo.invertSteer) "⇄ معكوس" else "⇄ عادي", invertBtnRect.centerX(), ivy, titlePaint)
 
             // Compact live tilt steering indicator bar right below Nitro bar
             val tiltW = 110f * dp
@@ -1326,6 +1338,12 @@ class HudOverlayView(context: Context) : View(context) {
                     }
                     if (sensorInfo.enabled && calBtnRect.contains(x, y)) {
                         onCalibrateSensors?.invoke()
+                        return true
+                    }
+                    if (sensorInfo.enabled && invertBtnRect.contains(x, y)) {
+                        val inv = onInvertSensorSteer?.invoke() ?: !sensorInfo.invertSteer
+                        sensorInfo = sensorInfo.copy(invertSteer = inv)
+                        invalidate()
                         return true
                     }
                     if (camBtnRect.contains(x, y)) {

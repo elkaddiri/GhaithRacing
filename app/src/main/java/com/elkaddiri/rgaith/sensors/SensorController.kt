@@ -31,12 +31,13 @@ data class SensorHudInfo(
     val proxBoostActive: Boolean = false,
     val compassDeg: Int = 0,
     val lux: Float = 300f,
-    val daylightFactor: Float = 0.6f  // 0 = dusk/night, 1 = bright sunlit noon
+    val daylightFactor: Float = 0.6f, // 0 = dusk/night, 1 = bright sunlit noon
+    val invertSteer: Boolean = false
 )
 
 /**
  * Full phone hardware sensor suite for GHAITH (com.elkaddiri.rgaith):
- *  - Rotation Vector / Game Rotation Vector + Gyroscope: precision tilt steering & pitch brake/nitro
+ *  - Rotation Vector / Game Rotation Vector + Gyroscope: gimbal-lock-free tilt steering & pitch brake/nitro
  *  - Accelerometer / Linear Acceleration: fallback steering + Shake-to-Nitro impulse
  *  - Magnetometer: real compass heading readout & fallback orientation fusion
  *  - Proximity Sensor: wave hand over top sensor for hands-free Nitro Boost
@@ -45,6 +46,7 @@ data class SensorHudInfo(
  */
 class SensorController(context: Context) : SensorEventListener {
 
+    private val prefs = context.getSharedPreferences("ghaith_prefs", Context.MODE_PRIVATE)
     private val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
     private val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
@@ -73,6 +75,8 @@ class SensorController(context: Context) : SensorEventListener {
     val detectedCount: Int = listOf(hasGyro, hasAccel, hasRotation, hasMagnet, hasLight, hasProximity).count { it }
 
     @Volatile var enabled: Boolean = true
+    @Volatile var invertSteer: Boolean = prefs.getBoolean("sensor_invert_steer", false)
+        private set
     private var registered = false
 
     // Raw & smoothed sensor states
@@ -83,10 +87,14 @@ class SensorController(context: Context) : SensorEventListener {
     private var hasAccelSample = false
     private var hasMagSample = false
 
+    // Normalized World-Up components in device Y/Z plane for angle-independent gyroscope steering
+    @Volatile private var lastGy = 0.71f
+    @Volatile private var lastGz = 0.71f
+
     @Volatile private var rawRoll = 0f
     @Volatile private var rawPitch = 0f
     @Volatile private var zeroRoll = 0f
-    @Volatile private var zeroPitch = -0.58f // Comfortable upright portrait phone holding angle (~33 deg)
+    @Volatile private var zeroPitch = 0.75f // Comfortable upright/angled portrait phone holding angle
     @Volatile private var calibratedOnce = false
 
     @Volatile private var gyroSteerKick = 0f
@@ -157,6 +165,13 @@ class SensorController(context: Context) : SensorEventListener {
         return enabled
     }
 
+    fun toggleInvertSteer(): Boolean {
+        invertSteer = !invertSteer
+        prefs.edit().putBoolean("sensor_invert_steer", invertSteer).apply()
+        hapticTap(24)
+        return invertSteer
+    }
+
     fun calibrateZero() {
         zeroRoll = rawRoll
         zeroPitch = rawPitch
@@ -176,7 +191,7 @@ class SensorController(context: Context) : SensorEventListener {
             return
         }
 
-        // Compute calibrated roll steering (-1 left, +1 right)
+        // Compute calibrated gimbal-lock-free gravity steering (-1 left, +1 right)
         val deltaRoll = MathUtil.wrapAngle(rawRoll - zeroRoll)
         val deadzone = 0.045f // ~2.6 deg
         val maxRoll = 0.40f   // ~23 deg full lock
@@ -186,12 +201,13 @@ class SensorController(context: Context) : SensorEventListener {
             val s = (abs(deltaRoll) - deadzone) / (maxRoll - deadzone)
             sign(deltaRoll) * MathUtil.clamp(s, 0f, 1f)
         }
-        // Slight precision curve + quick gyro micro-kick
+        // Slight precision curve + quick angle-independent gyro micro-kick
         val curved = sign(steerNorm) * (steerNorm * steerNorm * 0.45f + abs(steerNorm) * 0.55f)
         val combined = MathUtil.clamp(curved + gyroSteerKick * 0.14f, -1f, 1f)
         gyroSteerKick *= (1f - 9f * dt).coerceAtLeast(0f)
 
-        filteredSteer = MathUtil.lerp(filteredSteer, combined, (dt * 12f).coerceIn(0f, 1f))
+        val target = if (invertSteer) -combined else combined
+        filteredSteer = MathUtil.lerp(filteredSteer, target, (dt * 12f).coerceIn(0f, 1f))
         sensorSteer = filteredSteer
 
         // Compute calibrated forward/backward pitch tilt
@@ -219,10 +235,22 @@ class SensorController(context: Context) : SensorEventListener {
                     val vec = if (event.values.size > 4) event.values.copyOf(4) else event.values
                     SensorManager.getRotationMatrixFromVector(rotMat, vec)
                     SensorManager.getOrientation(rotMat, orientAngles)
-                    // In portrait: orientAngles[0]=azimuth, [1]=pitch, [2]=roll
                     compassDeg = (((orientAngles[0] * 180.0 / PI) + 360.0) % 360.0).toInt()
-                    rawPitch = orientAngles[1]
-                    rawRoll = orientAngles[2]
+
+                    // Gimbal-lock-free World-Up vector in device coordinates: (gx, gy, gz) = (rotMat[6], rotMat[7], rotMat[8])
+                    // Works cleanly at EVERY portrait holding angle (flat, 45°, vertical 90°, or leaning past vertical!)
+                    val gx = rotMat[6]
+                    val gy = rotMat[7]
+                    val gz = rotMat[8]
+                    val yzLen = sqrt(gy * gy + gz * gz).coerceAtLeast(0.01f)
+                    lastGy = gy / yzLen
+                    lastGz = gz / yzLen
+
+                    // Right-edge down / clockwise steering-wheel turn => gx < 0 => -gx > 0 => +RIGHT
+                    rawRoll = kotlin.math.asin((-gx).coerceIn(-1f, 1f))
+                    // Smooth monotonic 360° pitch angle (pulling phone flatter toward you increases rawPitch)
+                    rawPitch = atan2(gz, gy)
+
                     if (!calibratedOnce) {
                         zeroRoll = 0f
                         zeroPitch = rawPitch
@@ -235,8 +263,9 @@ class SensorController(context: Context) : SensorEventListener {
 
             Sensor.TYPE_GYROSCOPE -> {
                 if (event.values.size >= 3) {
-                    // Y-axis angular velocity in portrait gives crisp left/right roll rate anticipation
-                    gyroSteerKick = MathUtil.clamp(event.values[1] * 0.42f, -1f, 1f)
+                    // Angle-independent steering axis: +gyro.y when flat, -gyro.z when held upright like a wheel!
+                    val steerRate = event.values[1] * lastGz - event.values[2] * lastGy
+                    gyroSteerKick = MathUtil.clamp(steerRate * 0.42f, -1f, 1f)
                 }
             }
 
@@ -246,17 +275,18 @@ class SensorController(context: Context) : SensorEventListener {
 
                 // Fallback orientation if no rotation vector sensor is present
                 if (!hasRotation) {
+                    val ax = lastAccel[0]; val ay = lastAccel[1]; val az = lastAccel[2]
+                    val mag = sqrt(ax * ax + ay * ay + az * az).coerceAtLeast(0.1f)
+                    val yzLen = sqrt(ay * ay + az * az).coerceAtLeast(0.01f)
+                    lastGy = ay / yzLen
+                    lastGz = az / yzLen
                     if (hasMagSample && SensorManager.getRotationMatrix(rotMat, null, lastAccel, lastMag)) {
                         SensorManager.getOrientation(rotMat, orientAngles)
                         compassDeg = (((orientAngles[0] * 180.0 / PI) + 360.0) % 360.0).toInt()
-                        rawPitch = orientAngles[1]
-                        rawRoll = orientAngles[2]
-                    } else {
-                        // Direct gravity tilt mapping in portrait
-                        val ax = lastAccel[0]; val ay = lastAccel[1]; val az = lastAccel[2]
-                        rawRoll = atan2(-ax, sqrt(ay * ay + az * az))
-                        rawPitch = -atan2(az, ay)
                     }
+                    // Identical gimbal-lock-free gravity projection as rotation vector
+                    rawRoll = kotlin.math.asin((-ax / mag).coerceIn(-1f, 1f))
+                    rawPitch = atan2(az, ay)
                     if (!calibratedOnce) {
                         zeroRoll = 0f
                         zeroPitch = rawPitch
@@ -376,7 +406,8 @@ class SensorController(context: Context) : SensorEventListener {
             proxBoostActive = enabled && proxNear,
             compassDeg = compassDeg,
             lux = luxValue,
-            daylightFactor = ambientDaylight
+            daylightFactor = ambientDaylight,
+            invertSteer = invertSteer
         )
     }
 }

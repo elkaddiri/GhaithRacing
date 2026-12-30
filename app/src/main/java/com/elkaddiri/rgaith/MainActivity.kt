@@ -109,6 +109,7 @@ class MainActivity : AppCompatActivity() {
             onToggleMute = { audio.toggleMute() }
             onToggleSensors = { sensors.toggleEnabled() }
             onCalibrateSensors = { sensors.calibrateZero() }
+            onInvertSensorSteer = { sensors.toggleInvertSteer() }
             onCycleCamera = {
                 sensors.hapticTap(20L)
                 val nextMode = renderer.cycleCamera()
