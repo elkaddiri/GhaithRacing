@@ -10,21 +10,25 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.elkaddiri.rgaith.audio.EngineAudio
+import com.elkaddiri.rgaith.game.DefenderLivery
 import com.elkaddiri.rgaith.game.GameEngine
+import com.elkaddiri.rgaith.game.GarageManager
 import com.elkaddiri.rgaith.game.RewardsManager
+import com.elkaddiri.rgaith.game.UpgradeType
 import com.elkaddiri.rgaith.gl.GameRenderer
 import com.elkaddiri.rgaith.sensors.SensorController
 import com.elkaddiri.rgaith.ui.HudOverlayView
+import java.util.Locale
 
 /**
  * GHAITH (غيث) — 3D Desert Canyon Off-Road Racing Game
  * Package: com.elkaddiri.rgaith
  *
  * Player vehicle: Classic Land Rover Defender 110 (Plate: 2234-A-9)
- * Features full hardware sensor gameplay (Rotation Vector, Gyroscope, Accelerometer,
- * Linear Acceleration shake-to-nitro, Magnetometer compass, Proximity wave-to-boost,
- * Ambient Light dynamic sun mood, and Haptic vibration feedback), circular steering wheel,
- * 6 camera modes, 5 biomes, 12 racers & persistent trophies/achievements/rewards.
+ * Features full hardware sensor gameplay, circular steering wheel, handbrake DRIFT,
+ * true 3D dune jump physics, persistent Garage (4 5-level upgrades & 6 paint liveries),
+ * 3 Race Modes (Rally, Time Trial + Ghost, Free Hunt), Weather & Time-of-Day lighting,
+ * Live Mini-Map radar, 6 camera modes, 10 biomes, 12 racers & 18 achievements.
  */
 class MainActivity : AppCompatActivity() {
 
@@ -35,6 +39,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var audio: EngineAudio
     private lateinit var sensors: SensorController
     private lateinit var rewards: RewardsManager
+    private lateinit var garage: GarageManager
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -46,11 +51,47 @@ class MainActivity : AppCompatActivity() {
         audio = EngineAudio()
         sensors = SensorController(this)
         rewards = RewardsManager(this)
+        garage = GarageManager(this, rewards)
 
-        // Hook tactile haptic events from physics to hardware vibrator
-        engine.onImpact = { strength -> sensors.hapticImpact(strength) }
+        fun syncGarageToEngineAndHud() {
+            val gs = garage.getSnapshot()
+            engine.upgradeMods = garage.getModifiers()
+            engine.raceMode = gs.raceMode
+            engine.difficulty = gs.difficulty
+            engine.weatherMode = gs.weatherMode
+            engine.totalLaps = gs.raceLaps
+            if (::renderer.isInitialized) {
+                renderer.timeOfDay = gs.timeOfDay
+                renderer.liveryRgb = floatArrayOf(gs.activeLivery.r, gs.activeLivery.g, gs.activeLivery.b)
+            }
+            hudView.updateGarage(gs)
+            hudView.updateRewards(rewards.getSnapshot())
+        }
+
+        // Hook tactile haptic & synthesized audio events from physics
+        engine.onImpact = { strength ->
+            sensors.hapticImpact(strength)
+            audio.playThud(strength)
+        }
         engine.onWaterRumble = { sensors.hapticWaterRumble() }
         engine.onLapComplete = { sensors.hapticTap(75L) }
+        engine.onCountdownTick = { sec ->
+            audio.playCountdownTone(isGo = (sec == 0))
+            sensors.hapticTap(if (sec == 0) 85L else 35L)
+        }
+        engine.onGearShift = { audio.playGearShift() }
+        engine.onJumpLanded = { airSec, coins ->
+            audio.playThud((airSec * 0.9f).coerceIn(0.35f, 1.0f))
+            sensors.hapticImpact((airSec * 0.8f).coerceIn(0.3f, 0.95f))
+            if (::renderer.isInitialized) renderer.triggerJumpLandingBurst()
+            val msg = String.format(Locale.US, "🦅 قفزة جوية %.1fث", airSec)
+            hudView.showSkillPopup(msg, coins, android.graphics.Color.rgb(122, 224, 255))
+        }
+        engine.onDriftComplete = { driftSec, coins ->
+            sensors.hapticTap(45L)
+            val msg = String.format(Locale.US, "💨 انجراف %.1fث", driftSec)
+            hudView.showSkillPopup(msg, coins, android.graphics.Color.rgb(255, 198, 72))
+        }
 
         rewards.onAchievementUnlocked = { def ->
             sensors.hapticTap(90L)
@@ -89,7 +130,7 @@ class MainActivity : AppCompatActivity() {
                 val chosenTrack = engine.getSelectedTrackType()
                 rewards.recordTrackSelected(chosenTrack)
                 val best = rewards.getBestTimeForTrack(chosenTrack)
-                updateRewards(rewards.getSnapshot())
+                syncGarageToEngineAndHud()
                 glView.queueEvent {
                     engine.bestTime = best
                     engine.startRace()
@@ -99,7 +140,7 @@ class MainActivity : AppCompatActivity() {
                 glView.queueEvent {
                     engine.returnToTitle()
                 }
-                updateRewards(rewards.getSnapshot())
+                syncGarageToEngineAndHud()
             }
             onTogglePause = {
                 glView.queueEvent {
@@ -133,19 +174,74 @@ class MainActivity : AppCompatActivity() {
             onSteerChanged = { engine.inputSteer = it }
             onBoostChanged = { engine.inputBoost = it }
             onBrakeChanged = { engine.inputBrake = it }
+            onDriftChanged = { engine.inputDrift = it }
+            onToggleSpeedUnit = {
+                sensors.hapticTap(15L)
+                val useKmh = garage.toggleSpeedUnit()
+                syncGarageToEngineAndHud()
+                useKmh
+            }
+            onCycleRaceMode = {
+                sensors.hapticTap(18L)
+                garage.cycleRaceMode()
+                syncGarageToEngineAndHud()
+            }
+            onCycleDifficulty = {
+                sensors.hapticTap(18L)
+                garage.cycleDifficulty()
+                syncGarageToEngineAndHud()
+            }
+            onCycleTimeOfDay = {
+                sensors.hapticTap(18L)
+                garage.cycleTimeOfDay()
+                syncGarageToEngineAndHud()
+            }
+            onCycleWeather = {
+                sensors.hapticTap(18L)
+                garage.cycleWeather()
+                syncGarageToEngineAndHud()
+            }
+            onCycleLaps = {
+                sensors.hapticTap(18L)
+                garage.cycleLaps()
+                syncGarageToEngineAndHud()
+            }
+            onUpgrade = { type: UpgradeType ->
+                val ok = garage.buyOrNextUpgrade(type)
+                if (ok) {
+                    audio.playGemChime(3)
+                    sensors.hapticTap(65L)
+                } else {
+                    sensors.hapticTap(20L)
+                }
+                syncGarageToEngineAndHud()
+                ok
+            }
+            onSelectLivery = { livery: DefenderLivery ->
+                val ok = garage.selectOrBuyLivery(livery)
+                if (ok) {
+                    audio.playGemChime(4)
+                    sensors.hapticTap(55L)
+                } else {
+                    sensors.hapticTap(20L)
+                }
+                syncGarageToEngineAndHud()
+                ok
+            }
         }
 
         // Load saved trophies & claim daily login bonus on app launch
         val dailyBonus = rewards.claimDailyBonusIfEligible()
         engine.bestTime = rewards.getBestTimeForTrack(engine.track.type)
-        hudView.updateRewards(rewards.getSnapshot())
-        if (dailyBonus > 0) {
-            hudView.showDailyBonusToast(dailyBonus)
-            rewards.consumeDailyBonusFlag()
-        }
 
         renderer = GameRenderer(engine, audio, sensors) { snap, sInfo ->
             hudView.updateSnapshot(snap, sInfo)
+        }
+        syncGarageToEngineAndHud()
+
+        if (dailyBonus > 0) {
+            hudView.showDailyBonusToast(dailyBonus)
+            rewards.consumeDailyBonusFlag()
         }
 
         glView = GLSurfaceView(this).apply {
@@ -185,7 +281,7 @@ class MainActivity : AppCompatActivity() {
                     com.elkaddiri.rgaith.game.RaceState.PAUSED,
                     com.elkaddiri.rgaith.game.RaceState.FINISHED -> {
                         glView.queueEvent { engine.returnToTitle() }
-                        hudView.updateRewards(rewards.getSnapshot())
+                        syncGarageToEngineAndHud()
                     }
                     com.elkaddiri.rgaith.game.RaceState.TITLE -> {
                         isEnabled = false
@@ -208,6 +304,7 @@ class MainActivity : AppCompatActivity() {
         engine.inputSteer = 0f
         engine.inputBoost = false
         engine.inputBrake = false
+        engine.inputDrift = false
         sensors.stop()
         audio.stop()
         glView.onPause()

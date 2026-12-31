@@ -214,6 +214,7 @@ uniform vec3 uSkyMid;
 uniform vec3 uSkyZenith;
 uniform float uTime;
 uniform float uFogBoost;
+uniform float uNightFactor;
 out vec4 fragColor;
 
 float hash21(vec2 p) {
@@ -257,12 +258,27 @@ void main() {
     vec3 col = mix(horizon, midSky, smoothstep(0.0, 0.25, elev));
     col = mix(col, zenith, smoothstep(0.18, 0.82, elev));
 
+    // Crisp night starfield fading in smoothly with uNightFactor
+    if (uNightFactor > 0.02 && elev > 0.03) {
+        vec2 starUv = (dir.xz / (elev + 0.35)) * 125.0;
+        vec2 starCell = floor(starUv);
+        vec2 starF = fract(starUv) - 0.5;
+        float rnd = hash21(starCell);
+        if (rnd > 0.968) {
+            float dStar = length(starF);
+            float twinkle = 0.65 + 0.35 * sin(uTime * (2.5 + rnd * 5.0) + rnd * 40.0);
+            float starGlow = smoothstep(0.24, 0.02, dStar) * twinkle * smoothstep(0.03, 0.22, elev) * uNightFactor;
+            col += mix(vec3(0.85, 0.92, 1.0), vec3(1.0, 0.94, 0.82), fract(rnd * 17.3)) * starGlow * 1.45;
+        }
+    }
+
     // High-altitude wispy cirrus streaks
     if (elev > 0.07) {
         vec2 ciUv = dir.xz / (elev + 0.30) * 1.9 + vec2(uTime * 0.003, 0.002 * uTime);
         float cirrus = fbm4(ciUv * vec2(1.0, 2.8));
         float ciMask = smoothstep(0.58, 0.84, cirrus) * smoothstep(0.07, 0.28, elev) * (1.0 - smoothstep(0.65, 0.96, elev));
-        col = mix(col, vec3(1.05, 1.04, 1.02), ciMask * 0.26);
+        vec3 cirrusCol = mix(vec3(1.05, 1.04, 1.02), midSky * 0.85 + vec3(0.18, 0.22, 0.30), uNightFactor * 0.82);
+        col = mix(col, cirrusCol, ciMask * 0.26 * (1.0 - uNightFactor * 0.45));
     }
 
     // Domain-warped volumetric-feel sunlit cumulus clouds with silver lining & cool undersides
@@ -274,17 +290,20 @@ void main() {
         float sunEdge = fbm4(cuv + warp * 0.36 + sunDir.xz * 0.085);
         float lit = clamp(0.54 + (c - sunEdge) * 2.6, 0.18, 1.0);
         float silverLining = pow(max(dot(dir, sunDir), 0.0), 8.0) * (1.0 - c) * 1.4;
-        vec3 cloudShade = mix(midSky * 0.68 + vec3(0.20, 0.23, 0.28), horizon * 0.92, 0.28);
-        vec3 cloudTop = vec3(1.16, 1.14, 1.10) + horizon * (0.18 + silverLining);
+        vec3 dayShade = mix(midSky * 0.68 + vec3(0.20, 0.23, 0.28), horizon * 0.92, 0.28);
+        vec3 dayTop = vec3(1.16, 1.14, 1.10) + horizon * (0.18 + silverLining);
+        vec3 cloudShade = mix(dayShade, zenith * 0.85 + vec3(0.05, 0.07, 0.11), uNightFactor * 0.88);
+        vec3 cloudTop = mix(dayTop, midSky * 0.78 + vec3(0.14, 0.18, 0.26), uNightFactor * 0.86);
         vec3 cloudCol = mix(cloudShade, cloudTop, lit);
         col = mix(col, cloudCol, cloudMask * 0.82);
     }
 
-    // Crisp sun glow + solar disc
+    // Crisp sun glow + solar disc (attenuated at night)
+    float dayVis = 1.0 - smoothstep(0.25, 0.85, uNightFactor);
     float mu = max(dot(dir, sunDir), 0.0);
-    float mieBroad = pow(mu, 18.0) * 0.20;
-    float mieTight = pow(mu, 96.0) * 0.62;
-    float disc = smoothstep(0.9970, 0.9989, mu) * 3.6;
+    float mieBroad = pow(mu, 18.0) * 0.20 * dayVis;
+    float mieTight = pow(mu, 96.0) * 0.62 * dayVis;
+    float disc = smoothstep(0.9970, 0.9989, mu) * 3.6 * dayVis;
     col += horizon * mieBroad + vec3(1.22, 1.14, 0.96) * mieTight + vec3(2.9, 2.8, 2.5) * disc;
 
     // Distant horizon mountain ridge silhouette band for realistic open-world depth!
@@ -372,6 +391,11 @@ uniform float uTime;
 uniform float uWaterY;
 uniform float uFogDensity;
 uniform float uFogBoost;
+uniform float uNightFactor;
+uniform float uRainWetness;
+uniform vec3 uHeadlightPos;
+uniform vec3 uHeadlightDir;
+uniform float uHeadlightPower;
 
 out vec4 fragColor;
 
@@ -589,12 +613,17 @@ void main() {
         }
     }
 
-    // Wet shoreline darkening + crisp specular mud sheen near oasis/coastal water
+    // Wet shoreline darkening + rain puddle specular sheen
     float waterDepth = max(uWaterY - vWorldPos.y, 0.0);
-    float wetMask = 1.0 - smoothstep(-0.05, 1.05, vWorldPos.y - uWaterY);
+    float shoreWet = 1.0 - smoothstep(-0.05, 1.05, vWorldPos.y - uWaterY);
+    float rainPuddle = (!isProp)
+        ? uRainWetness * (0.42 + 0.42 * smoothstep(0.35, 0.78, detailNoise(vWorldPos.xz * 0.34)))
+        : uRainWetness * 0.30;
     if (!isProp) {
-        albedo *= mix(1.0, 0.44, wetMask);
-        roughness = mix(roughness, 0.16, wetMask);
+        albedo *= mix(1.0, 0.44, shoreWet) * mix(1.0, 0.72, rainPuddle);
+        roughness = mix(roughness, 0.12, max(shoreWet, rainPuddle * 0.88));
+    } else {
+        roughness = mix(roughness, roughness * 0.55, rainPuddle);
     }
 
     float shadow = (dist < 42.0) ? sampleShadowPCF(uShadowMap, vLightSpacePos, baseN, L) : 1.0;
@@ -621,13 +650,14 @@ void main() {
         direct += albedo * uSunColor * wrap * 0.26 * shadow;
     }
 
-    // Natural sky-dome hemisphere ambient + cool blue shadows on Alpine snow
+    // Natural sky-dome hemisphere ambient (dims smoothly under starry moonlight)
     float hemi = 0.5 + 0.5 * N.y;
-    vec3 skyBounce = mix(uSkyHorizon * 0.34, uSkyZenith * 0.62 + vec3(0.26, 0.30, 0.36), hemi);
-    vec3 groundBounce = uSkyHorizon * 0.20 + vec3(0.08, 0.07, 0.06);
+    float dayFill = 1.0 - uNightFactor * 0.84;
+    vec3 skyBounce = mix(uSkyHorizon * 0.34, uSkyZenith * 0.62 + vec3(0.26, 0.30, 0.36) * dayFill, hemi);
+    vec3 groundBounce = uSkyHorizon * 0.20 + vec3(0.08, 0.07, 0.06) * dayFill;
     vec3 ambientSky = mix(groundBounce, skyBounce, hemi);
     if (snowMask > 0.01) {
-        ambientSky = mix(ambientSky, uSkyZenith * 0.68 + vec3(0.30, 0.40, 0.56), snowMask * 0.65);
+        ambientSky = mix(ambientSky, uSkyZenith * 0.68 + vec3(0.30, 0.40, 0.56) * dayFill, snowMask * 0.65);
     }
     vec3 ambient = albedo * ambientSky * (0.76 + 0.24 * shadow) * mix(0.42, 1.0, contactAO);
 
@@ -635,7 +665,30 @@ void main() {
     float fresnel = pow(1.0 - max(dot(N, V), 0.0), 4.0);
     vec3 envRefl = envSkyColor(R, L, uSkyHorizon, uSkyZenith) * fresnel * (1.0 - roughness) * 0.42;
 
-    vec3 col = ambient + direct + envRefl;
+    // Defender 110 dual halogen/LED headlight beam illumination at night/dusk
+    vec3 headLightContrib = vec3(0.0);
+    if (uHeadlightPower > 0.01) {
+        vec3 hFwd = normalize(uHeadlightDir);
+        vec3 hRight = normalize(cross(hFwd, vec3(0.0, 1.0, 0.0)));
+        vec3 toFrag = vWorldPos - uHeadlightPos;
+        float dH = length(toFrag);
+        if (dH < 72.0 && dH > 0.2) {
+            vec3 dNorm = toFrag / dH;
+            float cosCone = dot(dNorm, hFwd);
+            float cone = smoothstep(0.75, 0.96, cosCone);
+            float lat = abs(dot(toFrag, hRight));
+            float dualBoost = 0.80 + 0.38 * exp(-pow((lat - 0.90) / 1.4, 2.0));
+            float atten = 1.0 / (1.0 + 0.020 * dH + 0.0022 * dH * dH);
+            float ndlH = max(dot(N, -dNorm), 0.14);
+            vec3 beamCol = vec3(1.0, 0.94, 0.80) * uHeadlightPower * 4.2 * cone * atten * dualBoost;
+            headLightContrib = albedo * beamCol * ndlH;
+            vec3 Hh = normalize(V - dNorm);
+            float specH = pow(max(dot(N, Hh), 0.0), mix(16.0, 92.0, 1.0 - roughness));
+            headLightContrib += beamCol * specH * (0.28 + 0.90 * (1.0 - roughness));
+        }
+    }
+
+    vec3 col = ambient + direct + envRefl + headLightContrib;
 
     // Projected animated Voronoi water caustics onto submerged riverbed & boulders
     if (waterDepth > 0.005 && !isProp) {
@@ -696,6 +749,10 @@ uniform vec3 uFogColor;
 uniform float uTime;
 uniform float uFogDensity;
 uniform float uFogBoost;
+uniform float uNightFactor;
+uniform vec3 uHeadlightPos;
+uniform vec3 uHeadlightDir;
+uniform float uHeadlightPower;
 out vec4 fragColor;
 
 $PBR_COMMON
@@ -745,19 +802,35 @@ void main() {
 
     vec3 R = reflect(-V, N);
     vec3 reflSky = envSkyColor(R, L, uSkyHorizon, uSkyZenith);
-    // Razor-sharp sun sparkles across wave crests!
-    float specMain = pow(max(dot(R, L), 0.0), 340.0) * 5.6;
-    float specSparkle = pow(max(dot(R, L), 0.0), 48.0) * 0.45;
+    // Razor-sharp sun/moon sparkles across wave crests!
+    float specMain = pow(max(dot(R, L), 0.0), 340.0) * 5.6 * (1.0 - uNightFactor * 0.65);
+    float specSparkle = pow(max(dot(R, L), 0.0), 48.0) * 0.45 * (1.0 - uNightFactor * 0.55);
 
     float c = caustic(vWorldPos.xz * 0.62 + vec2(uTime * 0.16, -uTime * 0.13), uTime);
     vec3 causticTint = mix(vec3(0.95, 1.18, 1.22), uWaterTint * 2.6 + vec3(0.3), 0.32);
-    vec3 col = mix(uWaterTint, reflSky, fresnel) + causticTint * (c * 0.58) + vec3(2.4, 2.3, 2.0) * (specMain + specSparkle);
+    float causticVis = mix(0.58, 0.16, uNightFactor);
+    vec3 waterBase = uWaterTint * (1.0 - uNightFactor * 0.62);
+    vec3 col = mix(waterBase, reflSky, fresnel) + causticTint * (c * causticVis) + vec3(2.4, 2.3, 2.0) * (specMain + specSparkle);
+
+    if (uHeadlightPower > 0.01) {
+        vec3 toFrag = vWorldPos - uHeadlightPos;
+        float dH = length(toFrag);
+        if (dH < 64.0 && dH > 0.3) {
+            vec3 dNorm = toFrag / dH;
+            float cone = smoothstep(0.75, 0.96, dot(dNorm, normalize(uHeadlightDir)));
+            float atten = 1.0 / (1.0 + 0.025 * dH + 0.0025 * dH * dH);
+            vec3 Hh = normalize(V - dNorm);
+            float glint = pow(max(dot(N, Hh), 0.0), 110.0);
+            col += vec3(1.0, 0.95, 0.82) * uHeadlightPower * cone * atten * (0.45 + 3.2 * glint);
+        }
+    }
 
     float edgeDist = min(vUv.x, 1.0 - vUv.x);
     float edgeFade = smoothstep(0.0, 0.10, edgeDist);
     float foamNoise = 0.5 + 0.5 * sin(vWorldPos.z * 2.4 + uTime * 2.2) * cos(vWorldPos.x * 1.8 - uTime * 1.5);
     float foam = (1.0 - smoothstep(0.03, 0.15, edgeDist)) * foamNoise;
-    col = mix(col, vec3(0.96, 0.98, 1.0), clamp(foam * 0.52, 0.0, 0.52));
+    vec3 foamCol = mix(vec3(0.96, 0.98, 1.0), uSkyHorizon + vec3(0.28, 0.32, 0.38), uNightFactor * 0.72);
+    col = mix(col, foamCol, clamp(foam * 0.52, 0.0, 0.52));
 
     float dist = length(vWorldPos - uCamPos);
     float fogDist = max(dist - 105.0, 0.0);
@@ -824,6 +897,11 @@ uniform vec3 uFogColor;
 uniform vec3 uFogSunColor;
 uniform float uBrakeGlow;
 uniform float uWetness;
+uniform float uNightFactor;
+uniform float uRainWetness;
+uniform float uUseBodyTint;
+uniform vec3 uBodyTint;
+uniform float uGhostMode;
 
 out vec4 fragColor;
 
@@ -840,9 +918,22 @@ void main() {
     //  0.48 = dark matte ABS trim / louver / chassis / bumper
     //  0.68 = brushed steel / anodized alloy rim / beadlock / caliper
     //  0.75 = tinted automotive sky-mirror glass
-    //  0.85+ = metallic dual-lobe clearcoat body paint (clean micro-flake + sill dust)
+    //  0.85+ = metallic dual-lobe clearcoat body paint (0.92..0.95 primary livery panels)
     float mat = vColor.a;
     vec3 baseCol = toLinear(vColor.rgb);
+
+    if (uGhostMode > 0.5) {
+        float fres = pow(1.0 - max(dot(N, V), 0.0), 2.0);
+        float scan = 0.84 + 0.16 * sin(vLocalPos.y * 18.0 + vWorldPos.z * 2.5);
+        vec3 ghostCol = vec3(0.18, 0.90, 1.0) * (0.48 + 1.35 * fres) * scan;
+        fragColor = vec4(ghostCol, 0.44);
+        return;
+    }
+
+    if (uUseBodyTint > 0.5 && mat > 0.915) {
+        float shade = (mat > 0.935) ? 1.0 : 0.74;
+        baseCol = toLinear(uBodyTint * shade);
+    }
 
     // Seamless local weathering sample for metallic micro-flake & wheel-arch dust
     vec2 wUv = vLocalPos.xz * 0.48 + vLocalPos.xy * 0.36;
@@ -856,7 +947,7 @@ void main() {
         float isLed   = 1.0 - max(isBrake, isAmber);
         float pulse = mix(1.0, 2.0 + uBrakeGlow * 4.4, isBrake);
         pulse = mix(pulse, 1.45, isAmber);
-        pulse += isLed * 1.15;
+        pulse += isLed * (1.15 + uNightFactor * 2.55);
         fragColor = vec4(baseCol * pulse, 1.0);
         return;
     }
@@ -900,9 +991,10 @@ void main() {
         roughness = 0.84;
     }
 
-    // Wetness sheen when driving through oasis/coastal water
-    roughness = mix(roughness, roughness * 0.34, uWetness);
-    coatWeight = mix(coatWeight, 1.0, uWetness * isPaint);
+    // Wetness sheen from oasis/coastal water and active rain
+    float totalWet = max(uWetness, uRainWetness * 0.78);
+    roughness = mix(roughness, roughness * 0.34, totalWet);
+    coatWeight = mix(coatWeight, 1.0, totalWet * isPaint);
 
     float shadow = mix(0.42, 1.0, sampleShadowPCF(uShadowMap, vLightSpacePos, N, L));
     vec3 sunRadiance = uSunColor * 3.15;
@@ -928,11 +1020,12 @@ void main() {
         envRefl += envSkyColor(R, L, uSkyHorizon, uSkyZenith) * FccEnv * 0.72 * ccW;
     }
 
-    // Hemisphere ambient occlusion (darker under chassis, natural cool sky bounce above)
+    // Hemisphere ambient occlusion (darker under chassis, dims smoothly under night skies)
     float bodyAO = smoothstep(0.08, 0.92, vLocalPos.y);
     float hemi = 0.5 + 0.5 * N.y;
-    vec3 skyAmb = uSkyZenith * 0.52 + vec3(0.28, 0.32, 0.36);
-    vec3 groundAmb = uSkyHorizon * 0.20 + vec3(0.09, 0.08, 0.07);
+    float dayFill = 1.0 - uNightFactor * 0.80;
+    vec3 skyAmb = uSkyZenith * 0.52 + vec3(0.28, 0.32, 0.36) * dayFill;
+    vec3 groundAmb = uSkyHorizon * 0.20 + vec3(0.09, 0.08, 0.07) * dayFill;
     vec3 amb = mix(groundAmb, skyAmb, hemi) * (0.48 + 0.52 * bodyAO);
     vec3 col = baseCol * amb * (1.0 - metallic * 0.45) + direct + envRefl * (0.58 + 0.42 * bodyAO);
 

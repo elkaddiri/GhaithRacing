@@ -13,28 +13,39 @@ import android.net.Uri
 import android.view.MotionEvent
 import android.view.View
 import com.elkaddiri.rgaith.game.AchievementDef
+import com.elkaddiri.rgaith.game.DefenderLivery
+import com.elkaddiri.rgaith.game.DifficultyLevel
+import com.elkaddiri.rgaith.game.GarageManager
+import com.elkaddiri.rgaith.game.GarageSnapshot
 import com.elkaddiri.rgaith.game.GemTier
 import com.elkaddiri.rgaith.game.HudSnapshot
+import com.elkaddiri.rgaith.game.RaceMode
 import com.elkaddiri.rgaith.game.RaceRewardSummary
 import com.elkaddiri.rgaith.game.RaceState
 import com.elkaddiri.rgaith.game.RewardsManager
 import com.elkaddiri.rgaith.game.RewardsSnapshot
+import com.elkaddiri.rgaith.game.TimeOfDay
 import com.elkaddiri.rgaith.game.TrackType
+import com.elkaddiri.rgaith.game.UpgradeType
+import com.elkaddiri.rgaith.game.WeatherMode
 import com.elkaddiri.rgaith.gl.CameraMode
 import com.elkaddiri.rgaith.math.MathUtil
 import com.elkaddiri.rgaith.sensors.SensorHudInfo
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.sin
 
 /**
- * Clean desert racing HUD matching the iconic reference screenshots:
+ * Clean desert racing HUD for GHAITH (غيث):
  *  - Bottom-left bold ordinal rank ("3rd", "4th", "6th")
- *  - Bottom-right crisp speedometer ("108 mph")
- *  - Top lap counter, nitro bar, live tilt sensor arc, compass readout, SENS toggle, CAL & CAM buttons
- *  - Circular steering wheel (default for sensor-free play) with quick arrow toggle
- *  - Persistent trophies, awards, daily login bonus, driver rank & race rewards breakdown
+ *  - Bottom-right crisp speedometer (km/h ↔ mph toggle) + 6-speed Gearbox & RPM tachometer
+ *  - Top lap/hunt timer, nitro bar, live tilt sensor arc, compass readout, SENS, CAL, CAM & DRIFT
+ *  - Live tactical Mini-Map radar with track outline, rivals, gems & player heading
+ *  - Circular steering wheel with quick arrow toggle
+ *  - Persistent Garage & Customization shop + Pre-race mode/difficulty/time/weather setup + Rewards
  */
 class HudOverlayView(context: Context) : View(context) {
 
@@ -51,6 +62,15 @@ class HudOverlayView(context: Context) : View(context) {
     var onSteerChanged: ((Float) -> Unit)? = null
     var onBoostChanged: ((Boolean) -> Unit)? = null
     var onBrakeChanged: ((Boolean) -> Unit)? = null
+    var onDriftChanged: ((Boolean) -> Unit)? = null
+    var onToggleSpeedUnit: (() -> Boolean)? = null
+    var onCycleRaceMode: (() -> Unit)? = null
+    var onCycleDifficulty: (() -> Unit)? = null
+    var onCycleTimeOfDay: (() -> Unit)? = null
+    var onCycleWeather: (() -> Unit)? = null
+    var onCycleLaps: (() -> Unit)? = null
+    var onUpgrade: ((UpgradeType) -> Boolean)? = null
+    var onSelectLivery: ((DefenderLivery) -> Boolean)? = null
 
     @Volatile private var snap = HudSnapshot(
         state = RaceState.TITLE, rank = 7, totalCars = 12, speedMph = 0,
@@ -94,6 +114,7 @@ class HudOverlayView(context: Context) : View(context) {
         style = Paint.Style.STROKE
         strokeWidth = 3f
     }
+    private val mapPath = android.graphics.Path()
 
     private val primaryBtnRect = RectF()
     private val pauseBtnRect = RectF()
@@ -108,10 +129,20 @@ class HudOverlayView(context: Context) : View(context) {
     private val creditsCloseRect = RectF()
     private val creditsEmailRect = RectF()
     private val rewardsBtnRect = RectF()
+    private val garageBtnRect = RectF()
+    private val modePillRect = RectF()
+    private val diffPillRect = RectF()
+    private val timePillRect = RectF()
+    private val weatherPillRect = RectF()
+    private val lapsPillRect = RectF()
     private val rewardsCardRect = RectF()
     private val rewardsCloseRect = RectF()
     private val rewardsPrevRect = RectF()
     private val rewardsNextRect = RectF()
+    private val garageCardRect = RectF()
+    private val garageCloseRect = RectF()
+    private val garageUpgradeRects = Array(UpgradeType.values().size) { RectF() }
+    private val garageLiveryRects = Array(DefenderLivery.values().size) { RectF() }
     private val finishRewardsBtnRect = RectF()
     private val finishTitleBtnRect = RectF()
     private val pauseTitleBtnRect = RectF()
@@ -123,14 +154,18 @@ class HudOverlayView(context: Context) : View(context) {
     private val rightSteerRect = RectF()
     private val boostBtnRect = RectF()
     private val brakeBtnRect = RectF()
+    private val driftBtnRect = RectF()
+    private val speedBoxRect = RectF()
     private val wheelArcRect = RectF()
     private val tmpRect = RectF()
     private val returnArrowPath = android.graphics.Path()
 
     private var showCredits = false
     private var showRewardsModal = false
+    private var showGarageModal = false
     private var rewardsPage = 0
     @Volatile private var rewardsSnap = RewardsSnapshot()
+    @Volatile private var garageSnap = GarageSnapshot()
     @Volatile private var lastRaceSummary: RaceRewardSummary? = null
     @Volatile private var rewardToastText: String? = null
     @Volatile private var rewardToastUntilMs = 0L
@@ -156,6 +191,7 @@ class HudOverlayView(context: Context) : View(context) {
     private var activeSteer = 0f
     private var activeBoost = false
     private var activeBrake = false
+    private var activeDrift = false
 
     fun isUsingSteeringWheel(): Boolean = useSteeringWheel
 
@@ -165,6 +201,11 @@ class HudOverlayView(context: Context) : View(context) {
      * Dismiss open modals when user presses Android Back. Returns true if consumed.
      */
     fun handleBackPressed(): Boolean {
+        if (showGarageModal) {
+            showGarageModal = false
+            invalidate()
+            return true
+        }
         if (showRewardsModal) {
             showRewardsModal = false
             invalidate()
@@ -192,6 +233,18 @@ class HudOverlayView(context: Context) : View(context) {
     fun updateRewards(newRewards: RewardsSnapshot, summary: RaceRewardSummary? = lastRaceSummary) {
         rewardsSnap = newRewards
         lastRaceSummary = summary
+        postInvalidateOnAnimation()
+    }
+
+    fun updateGarage(newGarage: GarageSnapshot) {
+        garageSnap = newGarage
+        postInvalidateOnAnimation()
+    }
+
+    fun showSkillPopup(label: String, coins: Int, color: Int = Color.rgb(255, 198, 72)) {
+        gemPopupText = if (coins > 0) "$label  +$coins 🪙" else label
+        gemPopupColor = color
+        gemPopupUntilMs = System.currentTimeMillis() + 1450L
         postInvalidateOnAnimation()
     }
 
@@ -273,6 +326,8 @@ class HudOverlayView(context: Context) : View(context) {
         rightSteerRect.set(92 * dp, h - 216 * dp, 160 * dp, h - 108 * dp)
         boostBtnRect.set(w - 116 * dp, h - 218 * dp, w - 16 * dp, h - 116 * dp)
         brakeBtnRect.set(w - 196 * dp, h - 192 * dp, w - 126 * dp, h - 122 * dp)
+        driftBtnRect.set(w - 92 * dp, h - 274 * dp, w - 16 * dp, h - 226 * dp)
+        speedBoxRect.set(w - 148 * dp, h - 88 * dp, w - 12 * dp, h - 16 * dp)
 
         when (snap.state) {
             RaceState.TITLE -> drawTitleOverlay(canvas, w, h, dp)
@@ -287,16 +342,16 @@ class HudOverlayView(context: Context) : View(context) {
             }
             RaceState.FINISHED -> {
                 drawRaceHud(canvas, w, h, dp)
-                if (showRewardsModal) {
-                    drawRewardsModal(canvas, w, h, dp)
-                } else {
-                    drawFinishModal(canvas, w, h, dp)
+                when {
+                    showRewardsModal -> drawRewardsModal(canvas, w, h, dp)
+                    showGarageModal -> drawGarageModal(canvas, w, h, dp)
+                    else -> drawFinishModal(canvas, w, h, dp)
                 }
             }
         }
 
         // Golden floating toast banner (daily login bonus / mid-race unlocked achievement!)
-        if (!showRewardsModal && !showCredits) {
+        if (!showRewardsModal && !showCredits && !showGarageModal) {
             drawRewardToast(canvas, w, h, dp)
         }
     }
@@ -321,6 +376,16 @@ class HudOverlayView(context: Context) : View(context) {
         val ry = rewardsBtnRect.centerY() - (titlePaint.descent() + titlePaint.ascent()) * 0.5f
         canvas.drawText(rLabel, rewardsBtnRect.centerX(), ry, titlePaint)
 
+        // Top-left Garage & Defender Customization pill directly below Rewards
+        garageBtnRect.set(16f * dp, 74f * dp, 168f * dp, 110f * dp)
+        fillPaint.color = Color.argb(155, 24, 48, 36)
+        canvas.drawRoundRect(garageBtnRect, 13f * dp, 13f * dp, fillPaint)
+        strokePaint.color = Color.argb(190, 140, 232, 168)
+        canvas.drawRoundRect(garageBtnRect, 13f * dp, 13f * dp, strokePaint)
+        titlePaint.textSize = 12f * dp
+        val gy = garageBtnRect.centerY() - (titlePaint.descent() + titlePaint.ascent()) * 0.5f
+        canvas.drawText("🔧 الكراج · GARAGE", garageBtnRect.centerX(), gy, titlePaint)
+
         titlePaint.textSize = 54f * dp
         canvas.drawText("GHAITH", w * 0.5f, h * 0.18f, titlePaint)
 
@@ -344,6 +409,33 @@ class HudOverlayView(context: Context) : View(context) {
         subPaint.textSize = 11.5f * dp
         subPaint.color = Color.argb(225, 255, 232, 192)
         canvas.drawText("من تطوير مراد الكديري  ·  لفائدة غيث", w * 0.5f, h * 0.298f, subPaint)
+
+        // Pre-Race Setup Pills (Mode, Difficulty, Time-of-Day, Weather, Laps) above Track Selector
+        val setupW = minOf(w - 28f * dp, 326f * dp)
+        val setupLeft = (w - setupW) * 0.5f
+        val setupRow1Top = minOf(h * 0.492f, h * 0.653f - 102f * dp)
+        val gap = 8f * dp
+        val halfSetupW = (setupW - gap) * 0.5f
+        modePillRect.set(setupLeft, setupRow1Top, setupLeft + halfSetupW, setupRow1Top + 30f * dp)
+        diffPillRect.set(modePillRect.right + gap, setupRow1Top, setupLeft + setupW, setupRow1Top + 30f * dp)
+
+        val setupRow2Top = setupRow1Top + 38f * dp
+        val thirdW = (setupW - gap * 2f) / 3f
+        timePillRect.set(setupLeft, setupRow2Top, setupLeft + thirdW, setupRow2Top + 28f * dp)
+        weatherPillRect.set(timePillRect.right + gap, setupRow2Top, timePillRect.right + gap + thirdW, setupRow2Top + 28f * dp)
+        lapsPillRect.set(weatherPillRect.right + gap, setupRow2Top, setupLeft + setupW, setupRow2Top + 28f * dp)
+
+        drawSetupPill(canvas, modePillRect, "🏁 ${garageSnap.raceMode.labelAr}", Color.argb(150, 44, 24, 12), Color.argb(185, 255, 196, 98), 11.5f * dp)
+        val diffCol = when (garageSnap.difficulty) {
+            DifficultyLevel.EASY -> Color.argb(150, 26, 86, 54)
+            DifficultyLevel.MEDIUM -> Color.argb(150, 120, 74, 18)
+            DifficultyLevel.HARD -> Color.argb(155, 128, 28, 28)
+        }
+        drawSetupPill(canvas, diffPillRect, "🎯 ${garageSnap.difficulty.labelAr}", diffCol, Color.argb(180, 255, 224, 178), 11.5f * dp)
+        drawSetupPill(canvas, timePillRect, garageSnap.timeOfDay.labelAr, Color.argb(145, 22, 26, 52), Color.argb(165, 168, 204, 255), 10.5f * dp)
+        drawSetupPill(canvas, weatherPillRect, garageSnap.weatherMode.labelAr, Color.argb(145, 28, 42, 48), Color.argb(165, 162, 225, 245), 10.5f * dp)
+        val lapsText = if (garageSnap.raceMode == RaceMode.FREE_HUNT) "⏱ 90ث" else "🔄 ${garageSnap.raceLaps} لفات"
+        drawSetupPill(canvas, lapsPillRect, lapsText, Color.argb(145, 38, 24, 14), Color.argb(165, 255, 214, 148), 10.5f * dp)
 
         // Sensor status & toggle pill on title screen
         val sw = 248f * dp
@@ -383,7 +475,7 @@ class HudOverlayView(context: Context) : View(context) {
         canvas.drawText("Developed by Mourad El kaddiri · elkaddirimourad@gmail.com", w * 0.5f, h * 0.946f, subPaint)
         subPaint.textSize = 10f * dp
         subPaint.color = Color.argb(180, 255, 224, 178)
-        canvas.drawText("com.elkaddiri.rgaith · v2.0.3", w * 0.5f, h * 0.970f, subPaint)
+        canvas.drawText("com.elkaddiri.rgaith · v2.1.0", w * 0.5f, h * 0.970f, subPaint)
         subPaint.color = Color.argb(235, 255, 224, 178)
 
         // Interactive Track Biome Selector Bar right above RACE button (10 selectable biomes!)
@@ -446,11 +538,23 @@ class HudOverlayView(context: Context) : View(context) {
         val ty = primaryBtnRect.centerY() - (titlePaint.descent() + titlePaint.ascent()) * 0.5f
         canvas.drawText("RACE", primaryBtnRect.centerX(), ty, titlePaint)
 
-        if (showCredits) {
-            drawCreditsModal(canvas, w, h, dp)
-        } else if (showRewardsModal) {
-            drawRewardsModal(canvas, w, h, dp)
+        when {
+            showCredits -> drawCreditsModal(canvas, w, h, dp)
+            showRewardsModal -> drawRewardsModal(canvas, w, h, dp)
+            showGarageModal -> drawGarageModal(canvas, w, h, dp)
         }
+    }
+
+    private fun drawSetupPill(
+        canvas: Canvas, rect: RectF, text: String, bgCol: Int, strokeCol: Int, textSizePx: Float
+    ) {
+        fillPaint.color = bgCol
+        canvas.drawRoundRect(rect, rect.height() * 0.5f, rect.height() * 0.5f, fillPaint)
+        strokePaint.color = strokeCol
+        canvas.drawRoundRect(rect, rect.height() * 0.5f, rect.height() * 0.5f, strokePaint)
+        titlePaint.textSize = textSizePx
+        val ty = rect.centerY() - (titlePaint.descent() + titlePaint.ascent()) * 0.5f
+        canvas.drawText(text, rect.centerX(), ty, titlePaint)
     }
 
     private fun drawCreditsModal(canvas: Canvas, w: Float, h: Float, dp: Float) {
@@ -519,28 +623,69 @@ class HudOverlayView(context: Context) : View(context) {
     }
 
     private fun drawRaceHud(canvas: Canvas, w: Float, h: Float, dp: Float) {
-        // Bottom-left rank (bold ordinal + subtle total racer count, e.g. 7th /12)
-        rankPaint.textSize = 44f * dp
-        val rankStr = MathUtil.ordinal(snap.rank)
-        canvas.drawText(rankStr, 22f * dp, h - 32f * dp, rankPaint)
-        val rankW = rankPaint.measureText(rankStr)
-        labelPaint.textSize = 17f * dp
-        labelPaint.textAlign = Paint.Align.LEFT
-        canvas.drawText("/${snap.totalCars}", 26f * dp + rankW, h - 34f * dp, labelPaint)
+        // Bottom-left rank (bold ordinal + subtle total racer count, or Time-Trial/Hunt mode)
+        if (snap.raceMode == RaceMode.RALLY) {
+            rankPaint.textSize = 44f * dp
+            val rankStr = MathUtil.ordinal(snap.rank)
+            canvas.drawText(rankStr, 22f * dp, h - 32f * dp, rankPaint)
+            val rankW = rankPaint.measureText(rankStr)
+            labelPaint.textSize = 17f * dp
+            labelPaint.textAlign = Paint.Align.LEFT
+            canvas.drawText("/${snap.totalCars}", 26f * dp + rankW, h - 34f * dp, labelPaint)
+        } else {
+            rankPaint.textSize = 24f * dp
+            val modeTxt = if (snap.raceMode == RaceMode.TIME_TRIAL) "⏱ GHOST" else "💎 HUNT"
+            canvas.drawText(modeTxt, 22f * dp, h - 36f * dp, rankPaint)
+        }
 
-        // Bottom-right speed readout
+        // Bottom-right 6-speed Gearbox + live RPM bar above tappable Speedometer
+        val gearBgCol = if (snap.rpmNorm > 0.86f) Color.argb(185, 225, 52, 42) else Color.argb(150, 26, 16, 12)
+        tmpRect.set(w - 134f * dp, h - 75f * dp, w - 106f * dp, h - 56f * dp)
+        fillPaint.color = gearBgCol
+        canvas.drawRoundRect(tmpRect, 6f * dp, 6f * dp, fillPaint)
+        strokePaint.color = Color.argb(165, 255, 218, 152)
+        canvas.drawRoundRect(tmpRect, 6f * dp, 6f * dp, strokePaint)
+        titlePaint.textSize = 10.5f * dp
+        val gty = tmpRect.centerY() - (titlePaint.descent() + titlePaint.ascent()) * 0.5f
+        canvas.drawText("G${snap.gear}", tmpRect.centerX(), gty, titlePaint)
+
+        tmpRect.set(w - 100f * dp, h - 69f * dp, w - 22f * dp, h - 62f * dp)
+        fillPaint.color = Color.argb(135, 20, 12, 8)
+        canvas.drawRoundRect(tmpRect, 3.5f * dp, 3.5f * dp, fillPaint)
+        val rpmFrac = snap.rpmNorm.coerceIn(0.05f, 1f)
+        tmpRect.set(w - 100f * dp, h - 69f * dp, w - 100f * dp + 78f * dp * rpmFrac, h - 62f * dp)
+        fillPaint.color = when {
+            rpmFrac > 0.86f -> Color.rgb(255, 64, 52)
+            rpmFrac > 0.65f -> Color.rgb(255, 182, 48)
+            else -> Color.rgb(66, 224, 152)
+        }
+        canvas.drawRoundRect(tmpRect, 3.5f * dp, 3.5f * dp, fillPaint)
+
+        // Bottom-right tappable speed readout (km/h <-> mph)
         speedPaint.textSize = 22f * dp
-        canvas.drawText("${snap.speedMph} mph", w - 22f * dp, h - 34f * dp, speedPaint)
+        val speedVal = if (garageSnap.useKmh) snap.speedKmh else snap.speedMph
+        val unitLabel = if (garageSnap.useKmh) "km/h" else "mph"
+        canvas.drawText("$speedVal $unitLabel", w - 22f * dp, h - 34f * dp, speedPaint)
 
-        // Top-left lap & time pill
+        // Top-left lap / Free-Hunt countdown pill
         labelPaint.textSize = 15f * dp
         labelPaint.textAlign = Paint.Align.LEFT
         tmpRect.set(16f * dp, 24f * dp, 168f * dp, 66f * dp)
-        fillPaint.color = Color.argb(105, 25, 12, 6)
-        canvas.drawRoundRect(tmpRect, 14f * dp, 14f * dp, fillPaint)
-        canvas.drawText("LAP ${snap.lap}/${snap.totalLaps}", 28f * dp, 50f * dp, labelPaint)
-        labelPaint.textSize = 12f * dp
-        canvas.drawText(formatTime(snap.raceTimeSec), 104f * dp, 50f * dp, labelPaint)
+        if (snap.raceMode == RaceMode.FREE_HUNT) {
+            val urgent = snap.huntRemainingSec < 15f && snap.state == RaceState.RACING
+            fillPaint.color = if (urgent) Color.argb(165, 138, 28, 24) else Color.argb(115, 25, 18, 10)
+            canvas.drawRoundRect(tmpRect, 14f * dp, 14f * dp, fillPaint)
+            canvas.drawText("⏱ ${formatTime(snap.huntRemainingSec)}", 28f * dp, 50f * dp, labelPaint)
+            labelPaint.textSize = 11.5f * dp
+            canvas.drawText("💎 ${snap.gemsCollected}", 118f * dp, 50f * dp, labelPaint)
+        } else {
+            fillPaint.color = Color.argb(105, 25, 12, 6)
+            canvas.drawRoundRect(tmpRect, 14f * dp, 14f * dp, fillPaint)
+            val prefix = if (snap.raceMode == RaceMode.TIME_TRIAL) "TT" else "LAP"
+            canvas.drawText("$prefix ${snap.lap}/${snap.totalLaps}", 28f * dp, 50f * dp, labelPaint)
+            labelPaint.textSize = 12f * dp
+            canvas.drawText(formatTime(snap.raceTimeSec), 104f * dp, 50f * dp, labelPaint)
+        }
 
         // Subtle track name tag centered at very top edge
         subPaint.textSize = 11f * dp
@@ -559,12 +704,28 @@ class HudOverlayView(context: Context) : View(context) {
         fillPaint.color = if (snap.isBoosting) Color.rgb(255, 165, 42) else Color.rgb(42, 168, 158)
         canvas.drawRoundRect(tmpRect, 5f * dp, 5f * dp, fillPaint)
 
+        // Live Airborne / Drift status badge centered below Nitro/Tilt
+        var nextCenterBadgeY = if (sensorInfo.enabled) 128f * dp else (barY + barH + 8f * dp)
+        if ((snap.isAirborne || snap.isDrifting) && snap.state == RaceState.RACING) {
+            val bw = 116f * dp
+            val bh = 22f * dp
+            tmpRect.set((w - bw) * 0.5f, nextCenterBadgeY, (w + bw) * 0.5f, nextCenterBadgeY + bh)
+            fillPaint.color = if (snap.isAirborne) Color.argb(180, 26, 98, 152) else Color.argb(180, 184, 96, 18)
+            canvas.drawRoundRect(tmpRect, 11f * dp, 11f * dp, fillPaint)
+            strokePaint.color = if (snap.isAirborne) Color.rgb(142, 224, 255) else Color.rgb(255, 212, 92)
+            canvas.drawRoundRect(tmpRect, 11f * dp, 11f * dp, strokePaint)
+            titlePaint.textSize = 10.5f * dp
+            val bty = tmpRect.centerY() - (titlePaint.descent() + titlePaint.ascent()) * 0.5f
+            canvas.drawText(if (snap.isAirborne) "🦅 طيران 3D!" else "💨 انجراف!", tmpRect.centerX(), bty, titlePaint)
+            nextCenterBadgeY += bh + 6f * dp
+        }
+
         // Sleek off-track free-roam indicator + rotating compass arrow guiding back to track
         if (snap.isOffTrack && snap.state == RaceState.RACING) {
             val ow = 152f * dp
             val oh = 24f * dp
             val ox = (w - ow) * 0.5f
-            val oy = if (sensorInfo.enabled) 128f * dp else (barY + barH + 8f * dp)
+            val oy = nextCenterBadgeY
             tmpRect.set(ox, oy, ox + ow, oy + oh)
             fillPaint.color = if (snap.isOpenWorld) Color.argb(165, 18, 92, 62) else Color.argb(165, 138, 66, 18)
             canvas.drawRoundRect(tmpRect, 12f * dp, 12f * dp, fillPaint)
@@ -649,6 +810,9 @@ class HudOverlayView(context: Context) : View(context) {
         val gpY = tmpRect.centerY() - (titlePaint.descent() + titlePaint.ascent()) * 0.5f
         canvas.drawText("💎 ${snap.gemsCollected} · +${snap.gemCoins}", tmpRect.centerX(), gpY, titlePaint)
 
+        // Live Mini-Map tactical radar directly beneath gem pill
+        drawMiniMap(canvas, 16f * dp, gemPillTop + 32f * dp, 84f * dp, dp)
+
         // Color-matched floating pickup popup when a diamond is grabbed
         val gText = gemPopupText
         if (gText != null) {
@@ -675,8 +839,8 @@ class HudOverlayView(context: Context) : View(context) {
                     (255 * gAlpha).toInt(),
                     Color.red(gemPopupColor), Color.green(gemPopupColor), Color.blue(gemPopupColor)
                 )
-                val gty = tmpRect.centerY() - (titlePaint.descent() + titlePaint.ascent()) * 0.5f
-                canvas.drawText(gText, tmpRect.centerX(), gty, titlePaint)
+                val gemTextY = tmpRect.centerY() - (titlePaint.descent() + titlePaint.ascent()) * 0.5f
+                canvas.drawText(gText, tmpRect.centerX(), gemTextY, titlePaint)
                 titlePaint.color = prevTitleCol
             }
         }
@@ -748,12 +912,99 @@ class HudOverlayView(context: Context) : View(context) {
                 drawTouchButton(canvas, rightSteerRect, "▶", activeSteer > 0.1f, Color.argb((72 * touchAlphaScale).toInt(), 255, 240, 215), dp)
             }
             drawTouchButton(
+                canvas, driftBtnRect, "DRIFT", activeDrift || snap.isDrifting,
+                Color.argb(120, 224, 152, 34), dp, textSizeSp = 11.5f
+            )
+            drawTouchButton(
                 canvas, boostBtnRect, "NITRO", activeBoost,
                 if (snap.isBoosting) Color.argb(175, 255, 118, 28) else Color.argb(95, 230, 88, 30), dp,
                 textSizeSp = 15f
             )
             drawTouchButton(canvas, brakeBtnRect, "BRK", activeBrake, Color.argb(75, 180, 45, 35), dp, textSizeSp = 13f)
         }
+    }
+
+    private fun drawMiniMap(canvas: Canvas, left: Float, top: Float, size: Float, dp: Float) {
+        val pts = snap.trackOutlineXZ
+        if (pts.size < 4) return
+
+        tmpRect.set(left, top, left + size, top + size)
+        fillPaint.color = Color.argb(135, 16, 12, 10)
+        canvas.drawRoundRect(tmpRect, 14f * dp, 14f * dp, fillPaint)
+        strokePaint.color = Color.argb(145, 255, 214, 156)
+        canvas.drawRoundRect(tmpRect, 14f * dp, 14f * dp, strokePaint)
+
+        var minX = snap.playerX
+        var maxX = snap.playerX
+        var minZ = snap.playerZ
+        var maxZ = snap.playerZ
+        var i = 0
+        while (i + 1 < pts.size) {
+            val x = pts[i]
+            val z = pts[i + 1]
+            if (x < minX) minX = x
+            if (x > maxX) maxX = x
+            if (z < minZ) minZ = z
+            if (z > maxZ) maxZ = z
+            i += 2
+        }
+        val pad = 9f * dp
+        val inner = size - pad * 2f
+        val span = maxOf(maxX - minX, maxZ - minZ, 40f)
+        val cxMid = (minX + maxX) * 0.5f
+        val czMid = (minZ + maxZ) * 0.5f
+        fun mapX(wx: Float): Float = left + size * 0.5f + ((wx - cxMid) / span) * inner
+        fun mapY(wz: Float): Float = top + size * 0.5f - ((wz - czMid) / span) * inner
+
+        mapPath.reset()
+        mapPath.moveTo(mapX(pts[0]), mapY(pts[1]))
+        var j = 2
+        while (j + 1 < pts.size) {
+            mapPath.lineTo(mapX(pts[j]), mapY(pts[j + 1]))
+            j += 2
+        }
+        mapPath.close()
+        val prevW = strokePaint.strokeWidth
+        strokePaint.strokeWidth = 2.6f * dp
+        strokePaint.color = Color.argb(180, 235, 218, 188)
+        canvas.drawPath(mapPath, strokePaint)
+        strokePaint.strokeWidth = prevW
+
+        // Gems on radar
+        val gPts = snap.gemsRadar
+        var gi = 0
+        while (gi + 2 < gPts.size) {
+            val gx = mapX(gPts[gi])
+            val gz = mapY(gPts[gi + 1])
+            val ord = gPts[gi + 2].toInt().coerceIn(0, GemTier.values().size - 1)
+            fillPaint.color = GemTier.values()[ord].argb
+            canvas.drawCircle(gx, gz, 2.0f * dp, fillPaint)
+            gi += 3
+        }
+
+        // Rival racers on radar
+        val rPts = snap.rivalsXZ
+        fillPaint.color = Color.rgb(255, 118, 68)
+        var ri = 0
+        while (ri + 1 < rPts.size) {
+            canvas.drawCircle(mapX(rPts[ri]), mapY(rPts[ri + 1]), 2.6f * dp, fillPaint)
+            ri += 2
+        }
+
+        // Player Defender 110 directional arrow
+        val px = mapX(snap.playerX)
+        val py = mapY(snap.playerZ)
+        canvas.save()
+        canvas.rotate(Math.toDegrees(snap.playerYaw.toDouble()).toFloat(), px, py)
+        returnArrowPath.reset()
+        returnArrowPath.moveTo(px, py - 5.2f * dp)
+        returnArrowPath.lineTo(px - 3.8f * dp, py + 4.2f * dp)
+        returnArrowPath.lineTo(px, py + 2.0f * dp)
+        returnArrowPath.lineTo(px + 3.8f * dp, py + 4.2f * dp)
+        returnArrowPath.close()
+        fillPaint.color = Color.rgb(104, 255, 168)
+        canvas.drawPath(returnArrowPath, fillPaint)
+        canvas.restore()
     }
 
     /**
@@ -1026,7 +1277,8 @@ class HudOverlayView(context: Context) : View(context) {
             drawRow("جائزة المركز", "+${summary.positionPrize}")
             val perfSum = summary.overtakeBonus + summary.waterBonus + summary.recordBonus
             drawRow("مكافأة الأداء والتجاوز", "+$perfSum")
-            drawRow("مكافأة التحكم", "+${summary.controlBonus}")
+            val ctrlSkillSum = summary.controlBonus + summary.skillBonus
+            drawRow("مكافأة التحكم والمهارة", "+$ctrlSkillSum")
             drawRow("💎 الماسات الملتقطة (${summary.gemCount})", "+${summary.gemBonus}", Color.rgb(148, 236, 255))
             if (summary.achievementBonus > 0) {
                 drawRow("استحقاقات جديدة (${summary.newlyUnlocked.size})", "+${summary.achievementBonus}", Color.rgb(255, 214, 96))
@@ -1231,6 +1483,168 @@ class HudOverlayView(context: Context) : View(context) {
         canvas.drawText("CLOSE · إغلاق", rewardsCloseRect.centerX(), cly, titlePaint)
     }
 
+    private fun drawGarageModal(canvas: Canvas, w: Float, h: Float, dp: Float) {
+        fillPaint.color = Color.argb(198, 12, 16, 14)
+        canvas.drawRect(0f, 0f, w, h, fillPaint)
+
+        val cw = minOf(w - 22f * dp, 368f * dp)
+        val ch = minOf(h - 32f * dp, 608f * dp)
+        val left = (w - cw) * 0.5f
+        val top = (h - ch) * 0.5f
+        garageCardRect.set(left, top, left + cw, top + ch)
+
+        fillPaint.color = Color.argb(244, 24, 30, 26)
+        canvas.drawRoundRect(garageCardRect, 24f * dp, 24f * dp, fillPaint)
+        strokePaint.color = Color.argb(200, 140, 232, 168)
+        canvas.drawRoundRect(garageCardRect, 24f * dp, 24f * dp, strokePaint)
+
+        var y = top + 34f * dp
+        titlePaint.textSize = 20f * dp
+        canvas.drawText("🔧 الكراج وتطوير ديفندر 110", w * 0.5f, y, titlePaint)
+
+        y += 22f * dp
+        subPaint.textSize = 12.5f * dp
+        subPaint.color = Color.rgb(255, 214, 96)
+        canvas.drawText("الرصيد: ${rewardsSnap.totalCoins} 🪙   ·   لوحة 2234-A-9", w * 0.5f, y, subPaint)
+
+        val prevAlign = labelPaint.textAlign
+        val prevLabelCol = labelPaint.color
+        val prevTitleCol = titlePaint.color
+
+        y += 14f * dp
+        val rowH = minOf(52f * dp, (ch - 268f * dp) / 4f).coerceAtLeast(42f * dp)
+        val rowGap = 6f * dp
+        val types = UpgradeType.values()
+        for (i in types.indices) {
+            val type = types[i]
+            val lv = garageSnap.levelFor(type)
+            val maxed = lv >= GarageManager.MAX_LEVEL
+            val cost = if (maxed) 0 else GarageManager.UPGRADE_COSTS[lv]
+            val canAfford = !maxed && rewardsSnap.totalCoins >= cost
+
+            val r = garageUpgradeRects[i]
+            r.set(left + 14f * dp, y, left + cw - 14f * dp, y + rowH)
+            fillPaint.color = if (maxed) Color.argb(150, 28, 72, 48) else Color.argb(135, 16, 20, 18)
+            canvas.drawRoundRect(r, 12f * dp, 12f * dp, fillPaint)
+            strokePaint.color = when {
+                maxed -> Color.argb(190, 130, 236, 168)
+                canAfford -> Color.argb(180, 255, 206, 98)
+                else -> Color.argb(75, 200, 200, 195)
+            }
+            canvas.drawRoundRect(r, 12f * dp, 12f * dp, strokePaint)
+
+            // Icon + title + desc on right
+            titlePaint.textSize = 19f * dp
+            titlePaint.color = Color.WHITE
+            val iconY = r.centerY() - (titlePaint.descent() + titlePaint.ascent()) * 0.5f
+            canvas.drawText(type.icon, r.right - 24f * dp, iconY, titlePaint)
+
+            labelPaint.textAlign = Paint.Align.RIGHT
+            labelPaint.textSize = 12f * dp
+            labelPaint.color = Color.WHITE
+            canvas.drawText("${type.labelAr} (Lv $lv/${GarageManager.MAX_LEVEL})", r.right - 44f * dp, r.top + 17f * dp, labelPaint)
+
+            labelPaint.textSize = 10f * dp
+            labelPaint.color = Color.argb(200, 210, 232, 218)
+            canvas.drawText(type.descAr, r.right - 44f * dp, r.top + 31f * dp, labelPaint)
+
+            // 5 progress pips under desc
+            val pipW = 16f * dp
+            val pipGap = 4f * dp
+            val pipsRight = r.right - 44f * dp
+            for (pIdx in 0 until GarageManager.MAX_LEVEL) {
+                val pxRight = pipsRight - pIdx * (pipW + pipGap)
+                tmpRect.set(pxRight - pipW, r.bottom - 9f * dp, pxRight, r.bottom - 5f * dp)
+                fillPaint.color = if (pIdx < lv) Color.rgb(255, 198, 68) else Color.argb(95, 90, 100, 94)
+                canvas.drawRoundRect(tmpRect, 2f * dp, 2f * dp, fillPaint)
+            }
+
+            // Left action price badge
+            tmpRect.set(r.left + 8f * dp, r.top + 9f * dp, r.left + 82f * dp, r.bottom - 9f * dp)
+            fillPaint.color = when {
+                maxed -> Color.argb(175, 34, 118, 70)
+                canAfford -> Color.argb(195, 206, 120, 24)
+                else -> Color.argb(110, 48, 48, 46)
+            }
+            canvas.drawRoundRect(tmpRect, 9f * dp, 9f * dp, fillPaint)
+            titlePaint.textSize = 11.5f * dp
+            titlePaint.color = if (maxed || canAfford) Color.WHITE else Color.argb(150, 215, 210, 200)
+            val bty = tmpRect.centerY() - (titlePaint.descent() + titlePaint.ascent()) * 0.5f
+            canvas.drawText(if (maxed) "MAX ✓" else "$cost 🪙", tmpRect.centerX(), bty, titlePaint)
+
+            y += rowH + rowGap
+        }
+
+        // Livery Paint section
+        y += 12f * dp
+        subPaint.textSize = 12f * dp
+        subPaint.color = Color.argb(235, 190, 240, 208)
+        canvas.drawText("🎨 طلاء الديفندر · DEFENDER LIVERIES", w * 0.5f, y, subPaint)
+
+        y += 10f * dp
+        val gridPad = 14f * dp
+        val colGap = 8f * dp
+        val colW = (cw - gridPad * 2f - colGap * 2f) / 3f
+        val swH = minOf(56f * dp, (top + ch - 64f * dp - y - 8f * dp) * 0.5f).coerceAtLeast(44f * dp)
+        val liveries = DefenderLivery.values()
+        for (idx in liveries.indices) {
+            val liv = liveries[idx]
+            val colIdx = idx % 3
+            val rowIdx = idx / 3
+            val sl = left + gridPad + colIdx * (colW + colGap)
+            val st = y + rowIdx * (swH + 8f * dp)
+            val sr = garageLiveryRects[idx]
+            sr.set(sl, st, sl + colW, st + swH)
+
+            val equipped = garageSnap.activeLivery == liv
+            val owned = garageSnap.isLiveryUnlocked(liv)
+            fillPaint.color = if (equipped) Color.argb(165, 32, 82, 54) else Color.argb(125, 18, 22, 20)
+            canvas.drawRoundRect(sr, 11f * dp, 11f * dp, fillPaint)
+            strokePaint.color = when {
+                equipped -> Color.rgb(122, 255, 174)
+                owned -> Color.argb(170, 210, 232, 218)
+                else -> Color.argb(100, 255, 206, 98)
+            }
+            canvas.drawRoundRect(sr, 11f * dp, 11f * dp, strokePaint)
+
+            // Paint circle swatch
+            fillPaint.color = liv.swatchArgb
+            canvas.drawCircle(sr.centerX(), sr.top + 15f * dp, 8.5f * dp, fillPaint)
+            strokePaint.color = Color.argb(170, 255, 255, 255)
+            canvas.drawCircle(sr.centerX(), sr.top + 15f * dp, 8.5f * dp, strokePaint)
+
+            subPaint.textSize = 9.5f * dp
+            subPaint.color = Color.WHITE
+            canvas.drawText(liv.labelAr, sr.centerX(), sr.top + 35f * dp, subPaint)
+
+            subPaint.textSize = 9f * dp
+            subPaint.color = when {
+                equipped -> Color.rgb(142, 255, 182)
+                owned -> Color.argb(210, 220, 235, 225)
+                else -> Color.rgb(255, 212, 92)
+            }
+            val statusTxt = when {
+                equipped -> "✓ مفعل"
+                owned -> "اختيار"
+                else -> "${liv.cost} 🪙"
+            }
+            canvas.drawText(statusTxt, sr.centerX(), sr.bottom - 6f * dp, subPaint)
+        }
+
+        labelPaint.textAlign = prevAlign
+        labelPaint.color = prevLabelCol
+        titlePaint.color = prevTitleCol
+
+        val closeW = 176f * dp
+        val closeH = 40f * dp
+        garageCloseRect.set((w - closeW) * 0.5f, top + ch - 12f * dp - closeH, (w + closeW) * 0.5f, top + ch - 12f * dp)
+        fillPaint.color = Color.rgb(210, 78, 28)
+        canvas.drawRoundRect(garageCloseRect, 20f * dp, 20f * dp, fillPaint)
+        titlePaint.textSize = 15f * dp
+        val cly = garageCloseRect.centerY() - (titlePaint.descent() + titlePaint.ascent()) * 0.5f
+        canvas.drawText("CLOSE · إغلاق", garageCloseRect.centerX(), cly, titlePaint)
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val action = event.actionMasked
         if (action == MotionEvent.ACTION_DOWN) {
@@ -1238,6 +1652,10 @@ class HudOverlayView(context: Context) : View(context) {
             val y = event.y
             when (snap.state) {
                 RaceState.TITLE -> {
+                    if (showGarageModal) {
+                        handleGarageModalTouch(x, y)
+                        return true
+                    }
                     if (showRewardsModal) {
                         handleRewardsModalTouch(x, y)
                         return true
@@ -1265,9 +1683,34 @@ class HudOverlayView(context: Context) : View(context) {
                         invalidate()
                         return true
                     }
+                    if (garageBtnRect.contains(x, y)) {
+                        showGarageModal = true
+                        invalidate()
+                        return true
+                    }
                     if (aboutBtnRect.contains(x, y)) {
                         showCredits = true
                         invalidate()
+                        return true
+                    }
+                    if (modePillRect.contains(x, y)) {
+                        onCycleRaceMode?.invoke()
+                        return true
+                    }
+                    if (diffPillRect.contains(x, y)) {
+                        onCycleDifficulty?.invoke()
+                        return true
+                    }
+                    if (timePillRect.contains(x, y)) {
+                        onCycleTimeOfDay?.invoke()
+                        return true
+                    }
+                    if (weatherPillRect.contains(x, y)) {
+                        onCycleWeather?.invoke()
+                        return true
+                    }
+                    if (lapsPillRect.contains(x, y)) {
+                        onCycleLaps?.invoke()
                         return true
                     }
                     if (trackPrevRect.contains(x, y)) {
@@ -1287,11 +1730,16 @@ class HudOverlayView(context: Context) : View(context) {
                     if (primaryBtnRect.contains(x, y)) {
                         showRewardsModal = false
                         showCredits = false
+                        showGarageModal = false
                         onStartRace?.invoke()
                         return true
                     }
                 }
                 RaceState.FINISHED -> {
+                    if (showGarageModal) {
+                        handleGarageModalTouch(x, y)
+                        return true
+                    }
                     if (showRewardsModal) {
                         handleRewardsModalTouch(x, y)
                         return true
@@ -1299,6 +1747,7 @@ class HudOverlayView(context: Context) : View(context) {
                     if (primaryBtnRect.contains(x, y)) {
                         showRewardsModal = false
                         showCredits = false
+                        showGarageModal = false
                         onStartRace?.invoke()
                         return true
                     }
@@ -1354,6 +1803,12 @@ class HudOverlayView(context: Context) : View(context) {
                         invalidate()
                         return true
                     }
+                    if (speedBoxRect.contains(x, y)) {
+                        val kmh = onToggleSpeedUnit?.invoke() ?: !garageSnap.useKmh
+                        garageSnap = garageSnap.copy(useKmh = kmh)
+                        invalidate()
+                        return true
+                    }
                     if (steerModeToggleRect.contains(x, y)) {
                         useSteeringWheel = !useSteeringWheel
                         wheelPointerId = -1
@@ -1373,10 +1828,11 @@ class HudOverlayView(context: Context) : View(context) {
             var newSteer = if (useSteeringWheel) activeSteer else 0f
             var newBoost = false
             var newBrake = false
+            var newDrift = false
             val actionIdx = event.actionIndex
             val actionPtrId = event.getPointerId(actionIdx)
 
-            // Handle dedicated wheel grab/release cleanly for simultaneous wheel + nitro/brake
+            // Handle dedicated wheel grab/release cleanly for simultaneous wheel + nitro/brake/drift
             if (useSteeringWheel) {
                 when (action) {
                     MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
@@ -1384,7 +1840,7 @@ class HudOverlayView(context: Context) : View(context) {
                             val gx = event.getX(actionIdx)
                             val gy = event.getY(actionIdx)
                             if (!boostBtnRect.contains(gx, gy) && !brakeBtnRect.contains(gx, gy) &&
-                                !steerModeToggleRect.contains(gx, gy)
+                                !driftBtnRect.contains(gx, gy) && !steerModeToggleRect.contains(gx, gy)
                             ) {
                                 val dist = hypot(gx - wheelCx, gy - wheelCy)
                                 if (dist <= wheelRadius * 1.48f) {
@@ -1431,6 +1887,8 @@ class HudOverlayView(context: Context) : View(context) {
                     }
                     val rawSteer = (wheelAngleRad / maxWheelRad).coerceIn(-1f, 1f)
                     newSteer = if (abs(rawSteer) < 0.03f) 0f else rawSteer
+                } else if (driftBtnRect.contains(px, py)) {
+                    newDrift = true
                 } else if (boostBtnRect.contains(px, py)) {
                     newBoost = true
                 } else if (brakeBtnRect.contains(px, py)) {
@@ -1448,6 +1906,10 @@ class HudOverlayView(context: Context) : View(context) {
                 activeSteer = newSteer
                 onSteerChanged?.invoke(newSteer)
             }
+            if (newDrift != activeDrift) {
+                activeDrift = newDrift
+                onDriftChanged?.invoke(newDrift)
+            }
             if (newBoost != activeBoost) {
                 activeBoost = newBoost
                 onBoostChanged?.invoke(newBoost)
@@ -1460,6 +1922,29 @@ class HudOverlayView(context: Context) : View(context) {
             return true
         }
         return true
+    }
+
+    private fun handleGarageModalTouch(x: Float, y: Float) {
+        val types = UpgradeType.values()
+        for (i in types.indices) {
+            if (garageUpgradeRects[i].contains(x, y)) {
+                onUpgrade?.invoke(types[i])
+                invalidate()
+                return
+            }
+        }
+        val liveries = DefenderLivery.values()
+        for (i in liveries.indices) {
+            if (garageLiveryRects[i].contains(x, y)) {
+                onSelectLivery?.invoke(liveries[i])
+                invalidate()
+                return
+            }
+        }
+        if (garageCloseRect.contains(x, y) || !garageCardRect.contains(x, y)) {
+            showGarageModal = false
+            invalidate()
+        }
     }
 
     private fun handleRewardsModalTouch(x: Float, y: Float) {

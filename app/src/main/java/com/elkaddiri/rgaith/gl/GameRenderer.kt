@@ -8,8 +8,11 @@ import com.elkaddiri.rgaith.audio.EngineAudio
 import com.elkaddiri.rgaith.game.CarEntity
 import com.elkaddiri.rgaith.game.GameEngine
 import com.elkaddiri.rgaith.game.HudSnapshot
+import com.elkaddiri.rgaith.game.RaceMode
 import com.elkaddiri.rgaith.game.RaceState
+import com.elkaddiri.rgaith.game.TimeOfDay
 import com.elkaddiri.rgaith.game.TrackType
+import com.elkaddiri.rgaith.game.WeatherMode
 import com.elkaddiri.rgaith.math.MathUtil
 import com.elkaddiri.rgaith.math.Vec3
 import com.elkaddiri.rgaith.sensors.SensorController
@@ -55,6 +58,19 @@ class GameRenderer(
     var cameraMode: CameraMode = CameraMode.CHASE
 
     @Volatile
+    var timeOfDay: TimeOfDay = TimeOfDay.AUTO
+
+    @Volatile
+    var liveryRgb: FloatArray = floatArrayOf(0.18f, 0.36f, 0.23f)
+
+    @Volatile
+    private var pendingLandingBurst = false
+
+    fun triggerJumpLandingBurst() {
+        pendingLandingBurst = true
+    }
+
+    @Volatile
     private var snapCameraNextFrame = false
 
     fun cycleCamera(): CameraMode {
@@ -86,7 +102,7 @@ class GameRenderer(
     private lateinit var diamondMesh: GpuMesh
     private lateinit var diamondHaloMesh: GpuMesh
     private lateinit var quadMesh: GpuMesh
-    private val particles = ParticleSystem(1150)
+    private val particles = ParticleSystem(1600)
     private val gemBurstScratch = ArrayList<GameEngine.GemBurstEvent>(8)
 
     private lateinit var roadTex: ProceduralTextures.RoadTextures
@@ -332,11 +348,13 @@ class GameRenderer(
         val isBoosting = (engine.inputBoost || engine.sensorBoost) && engine.nitro > 0.02f && engine.state == RaceState.RACING
         boostSmooth = MathUtil.lerp(boostSmooth, if (isBoosting) 1f else 0f, dt * 6f)
 
+        val rpmMix = ((p.speed / 62f) * 0.58f + engine.getPlayerRpmNorm() * 0.45f).coerceIn(0f, 1.15f)
         audio.setParams(
-            speedNorm = (p.speed / 62f),
+            speedNorm = rpmMix,
             isBoosting = isBoosting,
             isInWater = p.inWater,
-            isActive = (engine.state == RaceState.RACING || engine.state == RaceState.COUNTDOWN)
+            isActive = (engine.state == RaceState.RACING || engine.state == RaceState.COUNTDOWN),
+            isDrifting = engine.isPlayerDrifting()
         )
 
         // Multi-angle camera system with dynamic FOV, subtle banking & suspension feel
@@ -592,16 +610,84 @@ class GameRenderer(
             snapCameraNextFrame = true
         }
 
-        // Ambient Light Sensor gently shifts sun elevation while keeping visuals crystal clear (zero fog inflation!)
-        val sunElev = (tr.sunElevBase + MathUtil.lerp(-0.04f, 0.14f, engine.ambientDaylight)).coerceIn(0.24f, 0.62f)
+        // Time-of-day & Weather lighting computation (zero fog inflation in clear daylight!)
+        val nightFactor = when (timeOfDay) {
+            TimeOfDay.DAY -> 0f
+            TimeOfDay.SUNSET -> 0.34f
+            TimeOfDay.NIGHT -> 1.0f
+            TimeOfDay.AUTO -> ((0.35f - engine.ambientDaylight) / 0.30f).coerceIn(0f, 1f)
+        }
+        val sunsetAmt = when (timeOfDay) {
+            TimeOfDay.SUNSET -> 1.0f
+            TimeOfDay.AUTO -> (1f - abs(nightFactor - 0.35f) * 3.0f).coerceIn(0f, 0.7f)
+            else -> 0f
+        }
+        val isRain = engine.weatherMode == WeatherMode.RAIN
+        val isSandstorm = engine.weatherMode == WeatherMode.SANDSTORM
+        val rainWetness = if (isRain) 1.0f else 0f
+        val hlT = ((nightFactor - 0.20f) / 0.65f).coerceIn(0f, 1f)
+        val headlightPower = hlT * hlT * (3f - 2f * hlT)
+
+        val rawElev = (tr.sunElevBase + MathUtil.lerp(-0.04f, 0.14f, engine.ambientDaylight) - sunsetAmt * 0.14f).coerceIn(0.14f, 0.62f)
+        val sunElev = MathUtil.lerp(rawElev, 0.34f, nightFactor)
         val sunDir = Vec3(
             forwardX * 0.72f + rightX * 0.48f,
             sunElev,
             forwardZ * 0.72f + rightZ * 0.48f
         ).normalized()
 
-        val fogDensity = tr.fogDensity
-        val fogBoost = tr.baseFogBoost.coerceIn(0f, 0.18f)
+        var horR = tr.skyHorizon[0]; var horG = tr.skyHorizon[1]; var horB = tr.skyHorizon[2]
+        var midR = tr.skyMid[0]; var midG = tr.skyMid[1]; var midB = tr.skyMid[2]
+        var zenR = tr.skyZenith[0]; var zenG = tr.skyZenith[1]; var zenB = tr.skyZenith[2]
+        var sunR = tr.sunColor[0]; var sunG = tr.sunColor[1]; var sunB = tr.sunColor[2]
+        var fogR = tr.fogColor[0]; var fogG = tr.fogColor[1]; var fogB = tr.fogColor[2]
+        var fogSunR = tr.fogSunColor[0]; var fogSunG = tr.fogSunColor[1]; var fogSunB = tr.fogSunColor[2]
+
+        if (sunsetAmt > 0.01f) {
+            horR = MathUtil.lerp(horR, 0.96f, sunsetAmt * 0.78f)
+            horG = MathUtil.lerp(horG, 0.48f, sunsetAmt * 0.78f)
+            horB = MathUtil.lerp(horB, 0.28f, sunsetAmt * 0.78f)
+            midR = MathUtil.lerp(midR, 0.56f, sunsetAmt * 0.65f)
+            midG = MathUtil.lerp(midG, 0.38f, sunsetAmt * 0.65f)
+            midB = MathUtil.lerp(midB, 0.52f, sunsetAmt * 0.65f)
+            zenR = MathUtil.lerp(zenR, 0.14f, sunsetAmt * 0.55f)
+            zenG = MathUtil.lerp(zenG, 0.18f, sunsetAmt * 0.55f)
+            zenB = MathUtil.lerp(zenB, 0.36f, sunsetAmt * 0.55f)
+            sunR = MathUtil.lerp(sunR, 1.25f, sunsetAmt * 0.70f)
+            sunG = MathUtil.lerp(sunG, 0.62f, sunsetAmt * 0.70f)
+            sunB = MathUtil.lerp(sunB, 0.36f, sunsetAmt * 0.70f)
+            fogR = MathUtil.lerp(fogR, 0.88f, sunsetAmt * 0.65f)
+            fogG = MathUtil.lerp(fogG, 0.52f, sunsetAmt * 0.65f)
+            fogB = MathUtil.lerp(fogB, 0.36f, sunsetAmt * 0.65f)
+        }
+        if (isRain) {
+            horR *= 0.76f; horG *= 0.82f; horB *= 0.90f
+            midR *= 0.68f; midG *= 0.74f; midB *= 0.84f
+            zenR *= 0.62f; zenG *= 0.68f; zenB *= 0.78f
+            sunR *= 0.72f; sunG *= 0.78f; sunB *= 0.86f
+            fogR *= 0.74f; fogG *= 0.80f; fogB *= 0.88f
+        }
+        if (isSandstorm) {
+            horR = MathUtil.lerp(horR, 0.85f, 0.70f); horG = MathUtil.lerp(horG, 0.65f, 0.70f); horB = MathUtil.lerp(horB, 0.42f, 0.70f)
+            midR = MathUtil.lerp(midR, 0.72f, 0.55f); midG = MathUtil.lerp(midG, 0.55f, 0.55f); midB = MathUtil.lerp(midB, 0.36f, 0.55f)
+            sunR *= 0.88f; sunG *= 0.80f; sunB *= 0.64f
+            fogR = MathUtil.lerp(fogR, 0.82f, 0.75f); fogG = MathUtil.lerp(fogG, 0.62f, 0.75f); fogB = MathUtil.lerp(fogB, 0.38f, 0.75f)
+        }
+        if (nightFactor > 0.01f) {
+            horR = MathUtil.lerp(horR, 0.055f, nightFactor); horG = MathUtil.lerp(horG, 0.075f, nightFactor); horB = MathUtil.lerp(horB, 0.135f, nightFactor)
+            midR = MathUtil.lerp(midR, 0.028f, nightFactor); midG = MathUtil.lerp(midG, 0.042f, nightFactor); midB = MathUtil.lerp(midB, 0.090f, nightFactor)
+            zenR = MathUtil.lerp(zenR, 0.012f, nightFactor); zenG = MathUtil.lerp(zenG, 0.020f, nightFactor); zenB = MathUtil.lerp(zenB, 0.050f, nightFactor)
+            sunR = MathUtil.lerp(sunR, 0.18f, nightFactor); sunG = MathUtil.lerp(sunG, 0.24f, nightFactor); sunB = MathUtil.lerp(sunB, 0.38f, nightFactor)
+            fogR = MathUtil.lerp(fogR, 0.032f, nightFactor); fogG = MathUtil.lerp(fogG, 0.045f, nightFactor); fogB = MathUtil.lerp(fogB, 0.082f, nightFactor)
+            fogSunR = MathUtil.lerp(fogSunR, 0.14f, nightFactor); fogSunG = MathUtil.lerp(fogSunG, 0.18f, nightFactor); fogSunB = MathUtil.lerp(fogSunB, 0.28f, nightFactor)
+        }
+
+        val fogDensity = tr.fogDensity * (if (isSandstorm) 2.25f else if (isRain) 1.35f else 1f)
+        val fogBoost = (tr.baseFogBoost + (if (isSandstorm) 0.45f else if (isRain) 0.18f else 0f)).coerceIn(0f, 0.72f)
+        val headPosX = p.pos.x + forwardX * 2.15f
+        val headPosY = p.pos.y + 1.05f
+        val headPosZ = p.pos.z + forwardZ * 2.15f
+        val headDirVec = Vec3(forwardX, (sin(p.slopePitch + p.pitch) - 0.13f).coerceIn(-0.45f, 0.25f), forwardZ).normalized()
 
         // === PASS 1: Real-Time Directional Shadow Map ===
         if (shadowFbo != 0) {
@@ -614,10 +700,10 @@ class GameRenderer(
         val targetH = if (targetFbo != 0) fboHeight else screenHeight
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, targetFbo)
         GLES30.glViewport(0, 0, targetW, targetH)
-        GLES30.glClearColor(tr.skyHorizon[0], tr.skyHorizon[1], tr.skyHorizon[2], 1.0f)
+        GLES30.glClearColor(horR, horG, horB, 1.0f)
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
 
-        // 2a. Sky Dome (crisp clear-day Rayleigh gradient + cumulus clouds)
+        // 2a. Sky Dome (crisp Rayleigh gradient, night starfield, clouds)
         System.arraycopy(viewMat, 0, skyViewMat, 0, 16)
         skyViewMat[12] = 0f; skyViewMat[13] = 0f; skyViewMat[14] = 0f
         Matrix.multiplyMM(skyViewProjMat, 0, projMat, 0, skyViewMat, 0)
@@ -626,11 +712,12 @@ class GameRenderer(
         skyShader.use()
         skyShader.setMat4("uViewProj", skyViewProjMat)
         skyShader.setVec3("uSunDir", sunDir.x, sunDir.y, sunDir.z)
-        skyShader.setVec3("uSkyHorizon", tr.skyHorizon[0], tr.skyHorizon[1], tr.skyHorizon[2])
-        skyShader.setVec3("uSkyMid", tr.skyMid[0], tr.skyMid[1], tr.skyMid[2])
-        skyShader.setVec3("uSkyZenith", tr.skyZenith[0], tr.skyZenith[1], tr.skyZenith[2])
+        skyShader.setVec3("uSkyHorizon", horR, horG, horB)
+        skyShader.setVec3("uSkyMid", midR, midG, midB)
+        skyShader.setVec3("uSkyZenith", zenR, zenG, zenB)
         skyShader.setFloat("uTime", engine.time)
         skyShader.setFloat("uFogBoost", fogBoost)
+        skyShader.setFloat("uNightFactor", nightFactor)
         skyMesh.draw()
         GLES30.glEnable(GLES30.GL_CULL_FACE)
         GLES30.glDepthFunc(GLES30.GL_LESS)
@@ -639,28 +726,29 @@ class GameRenderer(
         GLES30.glActiveTexture(GLES30.GL_TEXTURE5)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, shadowDepthTex)
 
-        // 2b. Normal-mapped biome terrain + cliffs/dunes/peaks + snow caps + trees + PCF shadows + caustics
+        // 2b. Normal-mapped biome terrain + cliffs/dunes/peaks + snow caps + rain puddles + headlight beams
         terrainShader.use()
         terrainShader.setMat4("uModel", identityMat)
         terrainShader.setMat4("uViewProj", viewProjMat)
         terrainShader.setMat4("uLightSpaceMatrix", lightSpaceMat)
         terrainShader.setVec3("uCamPos", camPos.x, camPos.y, camPos.z)
         terrainShader.setVec3("uSunDir", sunDir.x, sunDir.y, sunDir.z)
-        terrainShader.setVec3("uSunColor", tr.sunColor[0], tr.sunColor[1], tr.sunColor[2])
-        terrainShader.setVec3("uSkyHorizon", tr.skyHorizon[0], tr.skyHorizon[1], tr.skyHorizon[2])
-        terrainShader.setVec3("uSkyZenith", tr.skyZenith[0], tr.skyZenith[1], tr.skyZenith[2])
-        terrainShader.setVec3("uFogColor", tr.fogColor[0], tr.fogColor[1], tr.fogColor[2])
-        terrainShader.setVec3("uFogSunColor", tr.fogSunColor[0], tr.fogSunColor[1], tr.fogSunColor[2])
+        terrainShader.setVec3("uSunColor", sunR, sunG, sunB)
+        terrainShader.setVec3("uSkyHorizon", horR, horG, horB)
+        terrainShader.setVec3("uSkyZenith", zenR, zenG, zenB)
+        terrainShader.setVec3("uFogColor", fogR, fogG, fogB)
+        terrainShader.setVec3("uFogSunColor", fogSunR, fogSunG, fogSunB)
         terrainShader.setVec3("uRockTintLow", tr.rockTintLow[0], tr.rockTintLow[1], tr.rockTintLow[2])
         terrainShader.setVec3("uRockTintHigh", tr.rockTintHigh[0], tr.rockTintHigh[1], tr.rockTintHigh[2])
         terrainShader.setVec3("uLedgeDustColor", tr.ledgeDustColor[0], tr.ledgeDustColor[1], tr.ledgeDustColor[2])
         terrainShader.setFloat("uSnowCap", tr.snowCap)
         terrainShader.setFloat("uGrassAmount", tr.grassAmount)
         terrainShader.setFloat("uSandRipple", tr.sandRipple)
+        val hideRivals = (engine.raceMode == RaceMode.TIME_TRIAL && engine.state != RaceState.TITLE)
         val carsList = engine.cars
         for (ci in 0 until 12) {
             val base = ci * 3
-            if (ci < carsList.size) {
+            if (ci < carsList.size && (!hideRivals || carsList[ci].isPlayer)) {
                 val cp = carsList[ci].pos
                 carShadowData[base] = cp.x
                 carShadowData[base + 1] = cp.y
@@ -676,6 +764,11 @@ class GameRenderer(
         terrainShader.setFloat("uWaterY", currentTrack.getWaterSurfaceY())
         terrainShader.setFloat("uFogDensity", fogDensity)
         terrainShader.setFloat("uFogBoost", fogBoost)
+        terrainShader.setFloat("uNightFactor", nightFactor)
+        terrainShader.setFloat("uRainWetness", rainWetness)
+        terrainShader.setVec3("uHeadlightPos", headPosX, headPosY, headPosZ)
+        terrainShader.setVec3("uHeadlightDir", headDirVec.x, headDirVec.y, headDirVec.z)
+        terrainShader.setFloat("uHeadlightPower", headlightPower)
 
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, roadTex.albedo)
@@ -707,13 +800,16 @@ class GameRenderer(
         carShader.setMat4("uLightSpaceMatrix", lightSpaceMat)
         carShader.setVec3("uCamPos", camPos.x, camPos.y, camPos.z)
         carShader.setVec3("uSunDir", sunDir.x, sunDir.y, sunDir.z)
-        carShader.setVec3("uSunColor", tr.sunColor[0], tr.sunColor[1], tr.sunColor[2])
-        carShader.setVec3("uSkyHorizon", tr.skyHorizon[0], tr.skyHorizon[1], tr.skyHorizon[2])
-        carShader.setVec3("uSkyZenith", tr.skyZenith[0], tr.skyZenith[1], tr.skyZenith[2])
-        carShader.setVec3("uFogColor", tr.fogColor[0], tr.fogColor[1], tr.fogColor[2])
-        carShader.setVec3("uFogSunColor", tr.fogSunColor[0], tr.fogSunColor[1], tr.fogSunColor[2])
+        carShader.setVec3("uSunColor", sunR, sunG, sunB)
+        carShader.setVec3("uSkyHorizon", horR, horG, horB)
+        carShader.setVec3("uSkyZenith", zenR, zenG, zenB)
+        carShader.setVec3("uFogColor", fogR, fogG, fogB)
+        carShader.setVec3("uFogSunColor", fogSunR, fogSunG, fogSunB)
         carShader.setFloat("uFogDensity", fogDensity)
         carShader.setFloat("uFogBoost", fogBoost)
+        carShader.setFloat("uNightFactor", nightFactor)
+        carShader.setFloat("uRainWetness", rainWetness)
+        carShader.setFloat("uGhostMode", 0f)
 
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, weatherTex)
@@ -721,7 +817,43 @@ class GameRenderer(
         carShader.setInt("uShadowMap", 5)
 
         for (car in engine.cars) {
+            if (hideRivals && !car.isPlayer) continue
             drawCar(car, shadowPass = false)
+        }
+
+        // 2c-ghost. Translucent cyan Ghost Defender 110 during Time Trial
+        val ghostPose = engine.activeGhostPose
+        if (ghostPose != null && engine.state == RaceState.RACING) {
+            GLES30.glEnable(GLES30.GL_BLEND)
+            GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
+            GLES30.glDepthMask(false)
+            MathUtil.setTransform(
+                modelMat,
+                ghostPose.x, ghostPose.y, ghostPose.z,
+                ghostPose.yaw, ghostPose.slopePitch, ghostPose.roll
+            )
+            carShader.setMat4("uModel", modelMat)
+            carShader.setFloat("uBrakeGlow", 0.25f)
+            carShader.setFloat("uWetness", 0f)
+            carShader.setFloat("uUseBodyTint", 0f)
+            carShader.setFloat("uGhostMode", 1f)
+            playerCarMesh.draw()
+            val ghostOffsets = arrayOf(
+                floatArrayOf(-1.06f, 0.48f, 1.52f),
+                floatArrayOf(1.06f, 0.48f, 1.52f),
+                floatArrayOf(-1.06f, 0.48f, -1.48f),
+                floatArrayOf(1.06f, 0.48f, -1.48f)
+            )
+            for (wo in ghostOffsets) {
+                Matrix.setIdentityM(wheelLocalMat, 0)
+                Matrix.translateM(wheelLocalMat, 0, wo[0], wo[1], wo[2])
+                Matrix.multiplyMM(wheelMat, 0, modelMat, 0, wheelLocalMat, 0)
+                carShader.setMat4("uModel", wheelMat)
+                wheelMesh.draw()
+            }
+            carShader.setFloat("uGhostMode", 0f)
+            GLES30.glDepthMask(true)
+            GLES30.glDisable(GLES30.GL_BLEND)
         }
 
         // 2c-ii. Crisp stamped license plate "2234-A-9" on rear & front of the player's Defender 110
@@ -736,7 +868,7 @@ class GameRenderer(
         plateShader.setMat4("uLightSpaceMatrix", lightSpaceMat)
         plateShader.setVec3("uCamPos", camPos.x, camPos.y, camPos.z)
         plateShader.setVec3("uSunDir", sunDir.x, sunDir.y, sunDir.z)
-        plateShader.setVec3("uFogColor", tr.fogColor[0], tr.fogColor[1], tr.fogColor[2])
+        plateShader.setVec3("uFogColor", fogR, fogG, fogB)
         plateShader.setFloat("uFogDensity", fogDensity)
         plateShader.setFloat("uFogBoost", fogBoost)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
@@ -752,9 +884,9 @@ class GameRenderer(
             diamondShader.setMat4("uViewProj", viewProjMat)
             diamondShader.setVec3("uCamPos", camPos.x, camPos.y, camPos.z)
             diamondShader.setVec3("uSunDir", sunDir.x, sunDir.y, sunDir.z)
-            diamondShader.setVec3("uSkyHorizon", tr.skyHorizon[0], tr.skyHorizon[1], tr.skyHorizon[2])
-            diamondShader.setVec3("uSkyZenith", tr.skyZenith[0], tr.skyZenith[1], tr.skyZenith[2])
-            diamondShader.setVec3("uFogColor", tr.fogColor[0], tr.fogColor[1], tr.fogColor[2])
+            diamondShader.setVec3("uSkyHorizon", horR, horG, horB)
+            diamondShader.setVec3("uSkyZenith", zenR, zenG, zenB)
+            diamondShader.setVec3("uFogColor", fogR, fogG, fogB)
             diamondShader.setFloat("uFogDensity", fogDensity)
             diamondShader.setFloat("uFogBoost", fogBoost)
             diamondShader.setFloat("uTime", engine.time)
@@ -797,13 +929,13 @@ class GameRenderer(
         flagShader.setMat4("uViewProj", viewProjMat)
         flagShader.setVec3("uCamPos", camPos.x, camPos.y, camPos.z)
         flagShader.setVec3("uSunDir", sunDir.x, sunDir.y, sunDir.z)
-        flagShader.setVec3("uFogColor", tr.fogColor[0], tr.fogColor[1], tr.fogColor[2])
+        flagShader.setVec3("uFogColor", fogR, fogG, fogB)
         flagShader.setFloat("uFogDensity", fogDensity)
         flagShader.setFloat("uFogBoost", fogBoost)
         flagShader.setFloat("uTime", engine.time)
 
         for (car in engine.cars) {
-            if (!car.hasFlag) continue
+            if (!car.hasFlag || (hideRivals && !car.isPlayer)) continue
             MathUtil.setTransform(
                 modelMat,
                 car.pos.x, car.pos.y, car.pos.z,
@@ -837,13 +969,17 @@ class GameRenderer(
             waterShader.setMat4("uViewProj", viewProjMat)
             waterShader.setVec3("uCamPos", camPos.x, camPos.y, camPos.z)
             waterShader.setVec3("uSunDir", sunDir.x, sunDir.y, sunDir.z)
-            waterShader.setVec3("uSkyHorizon", tr.skyHorizon[0], tr.skyHorizon[1], tr.skyHorizon[2])
-            waterShader.setVec3("uSkyZenith", tr.skyZenith[0], tr.skyZenith[1], tr.skyZenith[2])
+            waterShader.setVec3("uSkyHorizon", horR, horG, horB)
+            waterShader.setVec3("uSkyZenith", zenR, zenG, zenB)
             waterShader.setVec3("uWaterTint", tr.waterTint[0], tr.waterTint[1], tr.waterTint[2])
-            waterShader.setVec3("uFogColor", tr.fogColor[0], tr.fogColor[1], tr.fogColor[2])
+            waterShader.setVec3("uFogColor", fogR, fogG, fogB)
             waterShader.setFloat("uTime", engine.time)
             waterShader.setFloat("uFogDensity", fogDensity)
             waterShader.setFloat("uFogBoost", fogBoost)
+            waterShader.setFloat("uNightFactor", nightFactor)
+            waterShader.setVec3("uHeadlightPos", headPosX, headPosY, headPosZ)
+            waterShader.setVec3("uHeadlightDir", headDirVec.x, headDirVec.y, headDirVec.z)
+            waterShader.setFloat("uHeadlightPower", headlightPower)
             waterMesh.draw()
             GLES30.glDepthMask(true)
             GLES30.glDisable(GLES30.GL_BLEND)
@@ -906,8 +1042,10 @@ class GameRenderer(
         shadowShader.setMat4("uLightSpaceMVP", lightMvpMat)
         terrainMesh.draw()
 
-        // Render all cars & wheels into the shadow map
+        // Render all active cars & wheels into the shadow map
+        val hideRivals = (engine.raceMode == RaceMode.TIME_TRIAL && engine.state != RaceState.TITLE)
         for (car in engine.cars) {
+            if (hideRivals && !car.isPlayer) continue
             drawCar(car, shadowPass = true)
         }
 
@@ -929,10 +1067,17 @@ class GameRenderer(
             carShader.setMat4("uModel", modelMat)
             carShader.setFloat("uBrakeGlow", if (car.isPlayer && (engine.inputBrake || engine.sensorBrake)) 1.0f else 0.16f)
             carShader.setFloat("uWetness", car.wetness)
+            if (car.isPlayer) {
+                carShader.setFloat("uUseBodyTint", 1f)
+                carShader.setVec3("uBodyTint", liveryRgb[0], liveryRgb[1], liveryRgb[2])
+            } else {
+                carShader.setFloat("uUseBodyTint", 0f)
+            }
         }
 
         if (car.isPlayer) {
             playerCarMesh.draw()
+            if (!shadowPass) carShader.setFloat("uUseBodyTint", 0f)
         } else {
             rivalMeshes[car.archetype.coerceIn(0, rivalMeshes.size - 1)].draw()
         }
@@ -1003,26 +1148,39 @@ class GameRenderer(
     }
 
     private fun emitCarParticles(dt: Float) {
+        if (pendingLandingBurst) {
+            pendingLandingBurst = false
+            val p = engine.player
+            val dc = engine.track.type.dustColor
+            particles.emitLandingBurst(p.pos.x, p.pos.y, p.pos.z, dc[0], dc[1], dc[2])
+        }
+
         emitAccum += dt
         if (emitAccum < 0.024f) return
         emitAccum = 0f
 
+        val hideRivals = (engine.raceMode == RaceMode.TIME_TRIAL && engine.state != RaceState.TITLE)
+        val driftBoost = if (engine.isPlayerDrifting()) 1.55f else 1.0f
         for (car in engine.cars) {
+            if (hideRivals && !car.isPlayer) continue
             if (car.speed < 7f) continue
             val fx = sin(car.yaw)
             val fz = cos(car.yaw)
             val rx = cos(car.yaw)
             val rz = -sin(car.yaw)
-            val intensity = (car.speed / 46f).coerceIn(0.28f, 1.25f)
+            val mult = if (car.isPlayer) driftBoost else 1.0f
+            val intensity = ((car.speed / 46f) * mult).coerceIn(0.28f, 1.55f)
 
-            for (side in floatArrayOf(-1.04f, 1.04f)) {
-                val wx = car.pos.x - fx * 1.48f + rx * side
-                val wz = car.pos.z - fz * 1.48f + rz * side
-                if (car.inWater) {
-                    particles.emitWaterSplash(wx, engine.track.getWaterSurfaceY(), wz, intensity)
-                } else {
-                    val dc = engine.track.type.dustColor
-                    particles.emitDust(wx, car.pos.y, wz, intensity, dc[0], dc[1], dc[2])
+            if (!car.isAirborne) {
+                for (side in floatArrayOf(-1.04f, 1.04f)) {
+                    val wx = car.pos.x - fx * 1.48f + rx * side
+                    val wz = car.pos.z - fz * 1.48f + rz * side
+                    if (car.inWater) {
+                        particles.emitWaterSplash(wx, engine.track.getWaterSurfaceY(), wz, intensity)
+                    } else {
+                        val dc = engine.track.type.dustColor
+                        particles.emitDust(wx, car.pos.y, wz, intensity, dc[0], dc[1], dc[2])
+                    }
                 }
             }
 
@@ -1037,6 +1195,22 @@ class GameRenderer(
                     )
                 }
             }
+        }
+
+        val pfX = sin(engine.player.yaw)
+        val pfZ = cos(engine.player.yaw)
+        when (engine.weatherMode) {
+            WeatherMode.RAIN -> {
+                for (ri in 0 until 8) {
+                    particles.emitRainDrop(camPos.x, camPos.y, camPos.z, pfX, pfZ)
+                }
+            }
+            WeatherMode.SANDSTORM -> {
+                for (si in 0 until 6) {
+                    particles.emitSandstorm(camPos.x, camPos.y, camPos.z, pfX, pfZ)
+                }
+            }
+            WeatherMode.CLEAR -> Unit
         }
     }
 }

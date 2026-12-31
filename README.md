@@ -1,7 +1,7 @@
 # GHAITH — غيث (3D Desert Canyon Racing)
 
 **Package:** `com.elkaddiri.rgaith`  
-**Version:** `2.0.3` (`minSdk 24` · `targetSdk 35` · OpenGL ES 3.0)
+**Version:** `2.1.0` (`minSdk 24` · `targetSdk 35` · OpenGL ES 3.0)
 
 ## المطور / Developer
 - **من تطوير:** مراد الكديري
@@ -10,12 +10,12 @@
 - **لفائدة:** غيث
 
 ## Download / تحميل التطبيق
-- **Android APK (جاهز للتثبيت المباشر على الهاتف — v2.0.3):**  
-  [GHAITH-v2.0.3-debug.apk](https://github.com/elkaddiri/GhaithRacing/raw/main/releases/GHAITH-v2.0.3-debug.apk)
-- **Release APK (غير موقّع — v2.0.3):**  
-  [GHAITH-v2.0.3-release-unsigned.apk](https://github.com/elkaddiri/GhaithRacing/raw/main/releases/GHAITH-v2.0.3-release-unsigned.apk)
-- **Google Play Bundle (AAB — v2.0.3):**  
-  [GHAITH-v2.0.3-release.aab](https://github.com/elkaddiri/GhaithRacing/raw/main/releases/GHAITH-v2.0.3-release.aab)
+- **Android APK (جاهز للتثبيت المباشر على الهاتف — v2.1.0):**  
+  [GHAITH-v2.1.0-debug.apk](https://github.com/elkaddiri/GhaithRacing/raw/main/releases/GHAITH-v2.1.0-debug.apk)
+- **Release APK (غير موقّع — v2.1.0):**  
+  [GHAITH-v2.1.0-release-unsigned.apk](https://github.com/elkaddiri/GhaithRacing/raw/main/releases/GHAITH-v2.1.0-release-unsigned.apk)
+- **Google Play Bundle (AAB — v2.1.0):**  
+  [GHAITH-v2.1.0-release.aab](https://github.com/elkaddiri/GhaithRacing/raw/main/releases/GHAITH-v2.1.0-release.aab)
 
 3D off-road desert & wilderness racing game for Android featuring a classic **Land Rover Defender 110** (license plate **`2234-A-9`**) racing against **11 AI desert rivals (12 racers total)** across **10 selectable 3D biomes**:
 - **كانيون · CANYON** — Red-rock sandstone canyon, oasis river caustics & mesas
@@ -28,6 +28,12 @@
 - **وادي الواحة · OASIS** — Lush desert valley with 4 turquoise pools & dense date palm groves
 - **الغابة الكثيفة · FOREST** — Rolling green hills, misty morning sky & dense pine/cedar forests
 - **الأرض البركانية · VOLCANIC** — Dark basalt ridges, obsidian rocks & fiery magma-sunset sky
+
+## Key Features v2.1.0 / أبرز المزايا
+- **الكراج والتخصيص (`GarageManager`):** أنفق العملات على 4 ترقيات (5 مستويات لكل من المحرك، التوربو، الإطارات، ونظام التعليق) و6 ألوان طلاء للديفندر 110.
+- **3 أوضاع سباق:** رالي 12 سيارة (`RALLY`)، سباق ضد الزمن مع سيارة الشبح (`TIME_TRIAL`)، وصيد الكنوز الحر 90 ثانية (`FREE_HUNT`) مع اختيار الصعوبة (`سهل` / `متوسط` / `صعب`) وعدد اللفات (`2`/`3`/`5`).
+- **الليل والطقس الحقيقي:** خيارات الوقت (`تلقائي`/`نهار`/`غروب`/`ليل نجوم مع مصابيح ديفندر أمامية حقيقية`) والطقس (`صحو`/`مطر ولمعان مبتل`/`عاصفة رملية`).
+- **فيزياء القفز الثلاثي الأبعاد والانجراف (`DRIFT`):** طيران حقيقي فوق الكثبان والمنحدرات، زر `DRIFT` يشحن النيترو مع مكافآت عملات، ناقل حركة 6 سرعات + عداد `RPM`، خريطة مصغرة حية، وتبديل `km/h ↔ mph`.
 
 ## Collectible 3D Diamonds / الماسات المتنوعة
 42 spinning brilliant-cut 3D diamonds with glowing ground beacon rings spawn on every track across **7 value & color tiers** (with sparkle bursts, ascending chime audio, nitro refills & instant coin credit):
@@ -42,7 +48,7 @@
 ## Awards, Trophies & Rewards / الجوائز والاستحقاقات والمكافآت
 - **Persistent Progression (`RewardsManager`):** Coins, medals (`🥇 🥈 🥉`), per-track personal records, win streaks & **6 Driver Ranks** (من *مبتدئ* إلى *أسطورة غيث*).
 - **Daily Login Bonus:** Automatic daily streak reward (`+150` up to `+360` coins) upon launching the app.
-- **15 Unlockable Achievements:** Includes 3 diamond achievements (*Gem Collector*, *Gold Rush*, *Royal Hunter*) plus First Run, Podium Finish, Champion, Hat-Trick (3-win streak), Speed Demon (`118+ mph`), Nitro Master, Splash Master, Globe Trotter, Terrain King, Film Director, Overtaker, and Defender Veteran.
+- **18 Unlockable Achievements:** Includes 3 diamond achievements, Jump Ace, Drift Master, Garage Pro, plus First Run, Podium Finish, Champion, Hat-Trick (3-win streak), Speed Demon (`118+ mph`), Nitro Master, Splash Master, Globe Trotter, Terrain King, Film Director, Overtaker, and Defender Veteran.
 
 ## Controls / التحكم
 - **Circular Steering Wheel (مقود دائري افتراضي):** Smooth multi-touch Defender-style wheel with ±110° rotation, amber alignment stripe, live steer arc, self-centering return, and simultaneous `NITRO`/`BRK` support — ideal when sensors are OFF (also works as instant manual override when sensors are ON!).

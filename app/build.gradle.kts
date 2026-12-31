@@ -11,8 +11,8 @@ android {
         applicationId = "com.elkaddiri.rgaith"
         minSdk = 24
         targetSdk = 35
-        versionCode = 18
-        versionName = "2.0.3"
+        versionCode = 19
+        versionName = "2.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

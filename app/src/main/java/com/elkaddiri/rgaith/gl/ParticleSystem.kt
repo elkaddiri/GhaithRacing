@@ -142,6 +142,78 @@ class ParticleSystem(private val maxParticles: Int = 520) {
         }
     }
 
+    fun emitLandingBurst(
+        x: Float, y: Float, z: Float,
+        dustR: Float = 0.85f, dustG: Float = 0.60f, dustB: Float = 0.36f
+    ) {
+        for (k in 0 until 16) {
+            val i = cursor
+            cursor = (cursor + 1) % maxParticles
+            val ang = (k / 16f) * (Math.PI.toFloat() * 2f) + rng.nextFloat() * 0.2f
+            val spd = 3.5f + rng.nextFloat() * 3.8f
+            px[i] = x + kotlin.math.cos(ang) * 1.1f
+            py[i] = y + 0.15f
+            pz[i] = z + kotlin.math.sin(ang) * 1.1f
+            vx[i] = kotlin.math.cos(ang) * spd
+            vy[i] = 1.6f + rng.nextFloat() * 2.2f
+            vz[i] = kotlin.math.sin(ang) * spd
+            val l = 0.50f + rng.nextFloat() * 0.35f
+            life[i] = l
+            maxLife[i] = l
+            size[i] = 2.6f + rng.nextFloat() * 2.0f
+            cr[i] = dustR
+            cg[i] = dustG
+            cb[i] = dustB
+            ca[i] = 0.36f
+        }
+    }
+
+    fun emitRainDrop(camX: Float, camY: Float, camZ: Float, fwdX: Float, fwdZ: Float) {
+        val i = cursor
+        cursor = (cursor + 1) % maxParticles
+        val ahead = 4f + rng.nextFloat() * 22f
+        val side = (rng.nextFloat() - 0.5f) * 24f
+        val rx = -fwdZ
+        val rz = fwdX
+        px[i] = camX + fwdX * ahead + rx * side
+        py[i] = camY + 5.5f + rng.nextFloat() * 7.5f
+        pz[i] = camZ + fwdZ * ahead + rz * side
+        vx[i] = -1.6f
+        vy[i] = -24f - rng.nextFloat() * 6f
+        vz[i] = -0.8f
+        val l = 0.38f + rng.nextFloat() * 0.22f
+        life[i] = l
+        maxLife[i] = l
+        size[i] = 0.9f + rng.nextFloat() * 0.5f
+        cr[i] = 0.78f
+        cg[i] = 0.88f
+        cb[i] = 0.98f
+        ca[i] = 0.42f
+    }
+
+    fun emitSandstorm(camX: Float, camY: Float, camZ: Float, fwdX: Float, fwdZ: Float) {
+        val i = cursor
+        cursor = (cursor + 1) % maxParticles
+        val ahead = 6f + rng.nextFloat() * 26f
+        val side = (rng.nextFloat() - 0.5f) * 28f
+        val rx = -fwdZ
+        val rz = fwdX
+        px[i] = camX + fwdX * ahead + rx * side
+        py[i] = camY - 0.4f + rng.nextFloat() * 5.2f
+        pz[i] = camZ + fwdZ * ahead + rz * side
+        vx[i] = rx * 14f + (rng.nextFloat() - 0.5f) * 4f
+        vy[i] = 0.4f + rng.nextFloat() * 1.6f
+        vz[i] = rz * 14f + (rng.nextFloat() - 0.5f) * 4f
+        val l = 0.45f + rng.nextFloat() * 0.35f
+        life[i] = l
+        maxLife[i] = l
+        size[i] = 2.8f + rng.nextFloat() * 2.6f
+        cr[i] = 0.88f
+        cg[i] = 0.68f
+        cb[i] = 0.40f
+        ca[i] = 0.22f
+    }
+
     fun update(dt: Float) {
         for (i in 0 until maxParticles) {
             if (life[i] <= 0f) continue

@@ -30,7 +30,12 @@ data class RaceStats(
     val usedSensors: Boolean,
     val usedWheel: Boolean,
     val gemsCollected: Int = 0,
-    val gemCoins: Int = 0
+    val gemCoins: Int = 0,
+    val jumpsCount: Int = 0,
+    val maxAirSec: Float = 0f,
+    val driftSec: Float = 0f,
+    val skillBonusCoins: Int = 0,
+    val difficultyMult: Float = 1.0f
 )
 
 data class RaceRewardSummary(
@@ -43,6 +48,7 @@ data class RaceRewardSummary(
     val controlBonus: Int,
     val gemCount: Int,
     val gemBonus: Int,
+    val skillBonus: Int = 0,
     val achievementBonus: Int,
     val totalEarned: Int,
     val isNewRecord: Boolean,
@@ -167,6 +173,26 @@ class RewardsManager(context: Context) {
     }
 
     @Synchronized
+    fun getCoins(): Int = totalCoins
+
+    @Synchronized
+    fun spendCoins(amount: Int): Boolean {
+        if (amount <= 0) return true
+        if (totalCoins < amount) return false
+        totalCoins -= amount
+        saveLocked()
+        return true
+    }
+
+    @Synchronized
+    fun recordGarageUpgrade(totalUpgradesAndPaints: Int) {
+        if (totalUpgradesAndPaints >= 1) {
+            unlockAchievementLocked("GARAGE_PRO")
+            saveLocked()
+        }
+    }
+
+    @Synchronized
     fun recordGemCollected(tier: GemTier) {
         totalCoins += tier.coinValue
         totalGems++
@@ -223,8 +249,8 @@ class RewardsManager(context: Context) {
             prefs.edit().putFloat("best_time_${stats.trackType.name}", raceTimeSec).apply()
         }
 
-        // Race reward coin calculation (note: gem coins were already credited live when picked up!)
-        val positionPrize = when (rank) {
+        // Race reward coin calculation (gem coins were already credited live when picked up!)
+        val basePos = when (rank) {
             1 -> 300
             2 -> 220
             3 -> 160
@@ -233,12 +259,14 @@ class RewardsManager(context: Context) {
             6 -> 90
             else -> 65
         }
+        val positionPrize = (basePos * stats.difficultyMult).toInt()
         val overtakeBonus = (stats.overtakes.coerceAtMost(12)) * 15
         val waterBonus = (stats.waterCrossings.coerceAtMost(10)) * 10
         val recordBonus = if (isNewRecord) 45 else 0
         val controlBonus = if (stats.usedSensors) 30 else if (stats.usedWheel) 20 else 10
+        val skillBonus = stats.skillBonusCoins
 
-        totalCoins += positionPrize + overtakeBonus + waterBonus + recordBonus + controlBonus
+        totalCoins += positionPrize + overtakeBonus + waterBonus + recordBonus + controlBonus + skillBonus
 
         // Evaluate all achievement milestones
         fun tryUnlock(id: String, condition: Boolean) {
@@ -262,11 +290,13 @@ class RewardsManager(context: Context) {
         tryUnlock("GEM_COLLECTOR", totalGems >= 10)
         tryUnlock("GOLD_RUSH", goldPlusGems >= 5)
         tryUnlock("ROYAL_DIAMOND", royalDiamonds >= 1)
+        tryUnlock("AIRBORNE_ACE", stats.maxAirSec >= 0.75f || stats.jumpsCount >= 3)
+        tryUnlock("DRIFT_MASTER", stats.driftSec >= 4.0f)
 
         val achievementBonus = newUnlocks.sumOf { it.coinReward }
         saveLocked()
 
-        val totalEarned = positionPrize + overtakeBonus + waterBonus + recordBonus + controlBonus + stats.gemCoins + achievementBonus
+        val totalEarned = positionPrize + overtakeBonus + waterBonus + recordBonus + controlBonus + skillBonus + stats.gemCoins + achievementBonus
         val summary = RaceRewardSummary(
             rank = rank,
             medal = medal,
@@ -277,6 +307,7 @@ class RewardsManager(context: Context) {
             controlBonus = controlBonus,
             gemCount = stats.gemsCollected,
             gemBonus = stats.gemCoins,
+            skillBonus = skillBonus,
             achievementBonus = achievementBonus,
             totalEarned = totalEarned,
             isNewRecord = isNewRecord,
@@ -414,7 +445,10 @@ class RewardsManager(context: Context) {
             AchievementDef("VETERAN_10", "🛡️", "سائق ديفندر خبير", "Defender Veteran", "أكمل 10 سباقات", 400),
             AchievementDef("GEM_COLLECTOR", "💎", "جامع الماسات", "Gem Collector", "التقط 10 ماسات أثناء السباق", 150),
             AchievementDef("GOLD_RUSH", "✨", "حمّى الذهب", "Gold Rush", "التقط 5 ماسات ذهبية أو أعلى", 250),
-            AchievementDef("ROYAL_DIAMOND", "💠", "صائد الألماس الملكي", "Royal Hunter", "التقط الألماسة الملكية النادرة", 400)
+            AchievementDef("ROYAL_DIAMOND", "💠", "صائد الألماس الملكي", "Royal Hunter", "التقط الألماسة الملكية النادرة", 400),
+            AchievementDef("GARAGE_PRO", "🔧", "مهندس الكراج", "Garage Tuner", "قم بأول ترقية أو طلاء لسيارتك", 150),
+            AchievementDef("AIRBORNE_ACE", "🦅", "نسر الكثبان", "Airborne Ace", "حلّق في الهواء على الكثبان والمنحدرات", 220),
+            AchievementDef("DRIFT_MASTER", "🔥", "ملك الانزلاق", "Drift King", "قم بانزلاق رالي لمدة 4 ثوانٍ في سباق واحد", 220)
         )
     }
 }

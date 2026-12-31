@@ -36,10 +36,23 @@ class CarEntity(
     var finishTime: Float = 0f,
     var aiTargetLat: Float = 0f,
     var aiBaseSpeed: Float = 45f,
-    var aiLaneTimer: Float = 0f
+    var aiLaneTimer: Float = 0f,
+    var airY: Float = 0f,
+    var airVelY: Float = 0f,
+    var isAirborne: Boolean = false
 ) {
     fun progress(trackLen: Float): Float = (lap - 1) * trackLen + s
 }
+
+data class GhostSample(
+    val t: Float,
+    val x: Float,
+    val y: Float,
+    val z: Float,
+    val yaw: Float,
+    val slopePitch: Float,
+    val roll: Float
+)
 
 data class HudSnapshot(
     val state: RaceState,
@@ -62,19 +75,39 @@ data class HudSnapshot(
     val isOffTrack: Boolean = false,
     val offTrackDistM: Int = 0,
     val returnArrowDeg: Float = 0f,
-    val isBraking: Boolean = false
+    val isBraking: Boolean = false,
+    val speedKmh: Int = (speedMph * 1.60934f).toInt(),
+    val rpmNorm: Float = 0.2f,
+    val gear: Int = 1,
+    val isDrifting: Boolean = false,
+    val isAirborne: Boolean = false,
+    val raceMode: RaceMode = RaceMode.RALLY,
+    val huntRemainingSec: Float = 0f,
+    val playerX: Float = 0f,
+    val playerZ: Float = 0f,
+    val playerYaw: Float = 0f,
+    val rivalsXZ: FloatArray = FloatArray(0),
+    val gemsRadar: FloatArray = FloatArray(0),
+    val trackOutlineXZ: FloatArray = FloatArray(0)
 )
 
 /**
  * Core racing simulation: player handling (with full 360° free-roam in open desert/wilderness biomes),
- * 11 AI desert racers, laps, ranking, collisions, nitro boost, collectible 3D diamonds & live selectable biomes.
+ * 3D airborne dune jumps, tail-out rally drifting, 11 AI desert racers, Time Trial Ghost,
+ * Free-Roam Treasure Hunt, laps, ranking, collisions, nitro boost, 3D diamonds & live selectable biomes.
  */
 class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON)) {
-    val totalLaps = 3
+    @Volatile var totalLaps = 3
     val cars = ArrayList<CarEntity>(12)
     @Volatile var gems: List<GemPickup> = emptyList()
         private set
     val player: CarEntity
+
+    // Garage & Race mode configuration (updated safely before/during gameplay)
+    @Volatile var upgradeMods: UpgradeModifiers = UpgradeModifiers()
+    @Volatile var raceMode: RaceMode = RaceMode.RALLY
+    @Volatile var difficulty: DifficultyLevel = DifficultyLevel.MEDIUM
+    @Volatile var weatherMode: WeatherMode = WeatherMode.CLEAR
 
     // True 360° world-space free-roam state (active in open biomes: SAVANNA, OPEN_ERG, DESERT, OASIS_VALLEY)
     private var freeRoamX = 0f
@@ -87,9 +120,33 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
     private var offTrackDistM = 0
     private var returnArrowDeg = 0f
 
+    // Airborne jump & rally drift physics telemetry
+    private var lastGroundY = 0f
+    private var currentAirSec = 0f
+    private var isDriftingNow = false
+    private var driftAccumSec = 0f
+    private var raceJumpsCount = 0
+    private var raceMaxAirSec = 0f
+    private var raceDriftSec = 0f
+    private var raceSkillBonusCoins = 0
+    private var currentGear = 1
+    private var currentRpmNorm = 0.2f
+    private var huntRemainingSec = 90f
+
+    // Ghost replay system for Time Trial mode (per track)
+    private val bestGhostByTrack = HashMap<TrackType, List<GhostSample>>()
+    private val recordingGhost = ArrayList<GhostSample>(600)
+    private var ghostRecordAccum = 0f
+    @Volatile var activeGhostPose: GhostSample? = null
+        private set
+
     @Volatile private var pendingTrackType: TrackType? = null
 
     fun getSelectedTrackType(): TrackType = pendingTrackType ?: track.type
+
+    fun isPlayerDrifting(): Boolean = isDriftingNow && state == RaceState.RACING
+
+    fun getPlayerRpmNorm(): Float = currentRpmNorm
 
     /**
      * Thread-safe track switch request (callable from Android UI thread without blocking or racing GL thread).
@@ -109,11 +166,13 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
     @Volatile var bestTime: Float = 0f
     var countdownTimer: Float = 0f
         private set
+    private var lastCountdownBeep = 4
 
     // Input state (updated from UI touch controls — takes priority when active)
     @Volatile var inputSteer: Float = 0f   // -1 left, +1 right
     @Volatile var inputBrake: Boolean = false
     @Volatile var inputBoost: Boolean = false
+    @Volatile var inputDrift: Boolean = false
 
     // Combined sensor inputs (from SensorController)
     @Volatile var sensorSteer: Float = 0f
@@ -121,13 +180,17 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
     @Volatile var sensorBoost: Boolean = false
     @Volatile var ambientDaylight: Float = 0.55f
 
-    // Optional haptic & reward event hooks (wired by MainActivity)
+    // Optional haptic, audio & reward event hooks (wired by MainActivity)
     var onImpact: ((Float) -> Unit)? = null
     var onWaterRumble: (() -> Unit)? = null
     var onLapComplete: (() -> Unit)? = null
     var onRaceFinished: ((rank: Int, raceTimeSec: Float, stats: RaceStats) -> Unit)? = null
     var onPeakSpeed: ((Int) -> Unit)? = null
     var onGemCollected: ((GemPickup) -> Unit)? = null
+    var onJumpLanded: ((airSec: Float, coins: Int) -> Unit)? = null
+    var onDriftComplete: ((driftSec: Float, coins: Int) -> Unit)? = null
+    var onCountdownTick: ((Int) -> Unit)? = null
+    var onGearShift: ((Int) -> Unit)? = null
 
     // Lightweight burst queue consumed by GameRenderer on the GL thread
     data class GemBurstEvent(val x: Float, val y: Float, val z: Float, val r: Float, val g: Float, val b: Float, val count: Int)
@@ -217,9 +280,10 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
         raceTime = 0f
         nitro = 1.0f
         countdownTimer = 2.6f
+        lastCountdownBeep = 4
         state = RaceState.COUNTDOWN
         raceOvertakes = 0
-        lastTrackedRank = 7
+        lastTrackedRank = if (raceMode == RaceMode.RALLY) 7 else 1
         raceWaterCrossings = 0
         wasInWater = false
         raceBoostSec = 0f
@@ -227,6 +291,20 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
         peakSpeedReported = 0
         raceGemsCollected = 0
         raceGemCoins = 0
+        raceJumpsCount = 0
+        raceMaxAirSec = 0f
+        raceDriftSec = 0f
+        raceSkillBonusCoins = 0
+        currentAirSec = 0f
+        isDriftingNow = false
+        driftAccumSec = 0f
+        currentGear = 1
+        currentRpmNorm = 0.2f
+        huntRemainingSec = 90f
+        recordingGhost.clear()
+        ghostRecordAccum = 0f
+        activeGhostPose = null
+
         player.s = 16f
         player.lateral = 0f
         player.lap = 1
@@ -235,6 +313,8 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
         player.headingOffset = 0f
         player.finished = false
         player.finishTime = 0f
+        player.isAirborne = false
+        player.airVelY = 0f
 
         val startS = floatArrayOf(56f, 48f, 42f, 36f, 30f, 24f, 14f, 11f, 4f, 2f, -4f)
         val startL = floatArrayOf(-3.6f, 3.4f, -0.4f, 5.2f, -4.4f, 2.8f, -5.0f, 4.8f, -3.0f, 3.2f, -0.6f)
@@ -252,6 +332,8 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
             c.finishTime = 0f
         }
         syncAllCarTransforms()
+        player.airY = player.pos.y
+        lastGroundY = player.pos.y
         freeRoamX = player.pos.x
         freeRoamZ = player.pos.z
         freeVelX = 0f
@@ -278,6 +360,15 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
         peakSpeedReported = 0
         raceGemsCollected = 0
         raceGemCoins = 0
+        raceJumpsCount = 0
+        raceMaxAirSec = 0f
+        raceDriftSec = 0f
+        raceSkillBonusCoins = 0
+        currentAirSec = 0f
+        isDriftingNow = false
+        driftAccumSec = 0f
+        recordingGhost.clear()
+        activeGhostPose = null
         player.s = 16f
         player.lateral = 0f
         player.lap = 1
@@ -291,6 +382,8 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
         player.inWater = false
         player.finished = false
         player.finishTime = 0f
+        player.isAirborne = false
+        player.airVelY = 0f
         val startS = floatArrayOf(56f, 48f, 42f, 36f, 30f, 24f, 14f, 11f, 4f, 2f, -4f)
         val startL = floatArrayOf(-3.6f, 3.4f, -0.4f, 5.2f, -4.4f, 2.8f, -5.0f, 4.8f, -3.0f, 3.2f, -0.6f)
         for (i in 1 until cars.size) {
@@ -311,6 +404,8 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
             c.finishTime = 0f
         }
         syncAllCarTransforms()
+        player.airY = player.pos.y
+        lastGroundY = player.pos.y
         freeRoamX = player.pos.x
         freeRoamZ = player.pos.z
         freeVelX = 0f
@@ -332,6 +427,7 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
     }
 
     fun returnToTitle() {
+        activeGhostPose = null
         state = RaceState.TITLE
     }
 
@@ -360,7 +456,14 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
             RaceState.PAUSED -> return
             RaceState.COUNTDOWN -> {
                 countdownTimer -= dt
+                val cd = kotlin.math.ceil(countdownTimer).toInt().coerceIn(0, 3)
+                if (cd in 1..3 && cd < lastCountdownBeep) {
+                    lastCountdownBeep = cd
+                    onCountdownTick?.invoke(cd)
+                }
                 if (countdownTimer <= 0f) {
+                    lastCountdownBeep = 0
+                    onCountdownTick?.invoke(0)
                     state = RaceState.RACING
                 }
                 syncAllCarTransforms()
@@ -387,28 +490,59 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
             }
             RaceState.RACING -> {
                 raceTime += dt
+                if (raceMode == RaceMode.FREE_HUNT) {
+                    huntRemainingSec = (huntRemainingSec - dt).coerceAtLeast(0f)
+                    if (huntRemainingSec <= 0f && !player.finished) {
+                        finishPlayerRace(forcedRank = 1)
+                        return
+                    }
+                }
             }
         }
 
         // Player physics
         updatePlayer(dt)
 
-        // AI opponents
-        for (i in 1 until cars.size) {
-            updateAI(cars[i], dt)
+        // AI opponents (active in Rally & roaming Free Hunt; Time Trial runs solo against Ghost!)
+        if (raceMode != RaceMode.TIME_TRIAL) {
+            for (i in 1 until cars.size) {
+                updateAI(cars[i], dt)
+            }
+            resolveCollisions()
         }
 
-        // Car-to-car soft bounce collisions (true 2D world distance works from any angle!)
-        resolveCollisions()
+        syncAllCarTransforms(dt)
 
-        syncAllCarTransforms()
+        // Time Trial Ghost record & playback
+        if (raceMode == RaceMode.TIME_TRIAL && state == RaceState.RACING) {
+            ghostRecordAccum += dt
+            if (ghostRecordAccum >= 0.10f) {
+                ghostRecordAccum = 0f
+                recordingGhost.add(
+                    GhostSample(
+                        t = raceTime,
+                        x = player.pos.x,
+                        y = player.pos.y,
+                        z = player.pos.z,
+                        yaw = player.yaw,
+                        slopePitch = player.slopePitch,
+                        roll = player.roll
+                    )
+                )
+            }
+            activeGhostPose = sampleGhostAt(raceTime)
+        } else {
+            activeGhostPose = null
+        }
 
         if (state == RaceState.RACING) {
-            val curRank = getPlayerRank()
-            if (curRank < lastTrackedRank) {
-                raceOvertakes += (lastTrackedRank - curRank)
+            if (raceMode == RaceMode.RALLY) {
+                val curRank = getPlayerRank()
+                if (curRank < lastTrackedRank) {
+                    raceOvertakes += (lastTrackedRank - curRank)
+                }
+                lastTrackedRank = curRank
             }
-            lastTrackedRank = curRank
             updateGems(dt)
         }
 
@@ -417,20 +551,102 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
         currentFogBoost = MathUtil.lerp(currentFogBoost, targetFog, dt * 1.4f)
     }
 
+    private fun updateTransmission(speed: Float) {
+        val gearBounds = floatArrayOf(0f, 15f, 27f, 40f, 54f, 69f, 98f)
+        var g = 1
+        while (g < 6 && speed >= gearBounds[g]) {
+            g++
+        }
+        if (g > currentGear && state == RaceState.RACING) {
+            onGearShift?.invoke(g)
+        }
+        currentGear = g
+        val low = gearBounds[g - 1]
+        val high = gearBounds[g]
+        val frac = ((speed - low) / (high - low).coerceAtLeast(1f)).coerceIn(0f, 1f)
+        currentRpmNorm = (0.28f + frac * 0.72f).coerceIn(0.22f, 1.0f)
+    }
+
+    private fun resolvePlayerVerticalHeight(dt: Float, groundY: Float): Float {
+        val slopeVy = ((groundY - lastGroundY) / dt.coerceAtLeast(0.005f)).coerceIn(-16f, 16f)
+        lastGroundY = groundY
+        if (!player.isAirborne) {
+            val launchTarget = slopeVy * minOf(upgradeMods.suspensionMult, 1.32f)
+            val smoothedVy = MathUtil.lerp(player.airVelY, launchTarget, (dt * 14f).coerceAtMost(1f))
+            if (player.speed > 36f && smoothedVy > 2.3f && groundY < player.airY - 0.14f) {
+                player.isAirborne = true
+                player.airVelY = smoothedVy.coerceIn(2.6f, 12.8f)
+                currentAirSec = 0f
+            } else {
+                player.airY = groundY
+                player.airVelY = smoothedVy
+                currentAirSec = 0f
+            }
+        }
+        if (player.isAirborne) {
+            currentAirSec += dt
+            player.airVelY -= 20.5f * dt
+            player.airY += player.airVelY * dt
+            if (player.airY <= groundY) {
+                val airDuration = currentAirSec
+                player.airY = groundY
+                player.airVelY = 0f
+                player.isAirborne = false
+                currentAirSec = 0f
+                if (airDuration >= 0.30f && state == RaceState.RACING) {
+                    val jumpCoins = (airDuration * 42f).toInt().coerceIn(12, 140)
+                    raceJumpsCount++
+                    if (airDuration > raceMaxAirSec) raceMaxAirSec = airDuration
+                    raceSkillBonusCoins += jumpCoins
+                    nitro = (nitro + (airDuration * 0.22f).coerceAtMost(0.40f)).coerceAtMost(1f)
+                    val soften = (0.93f + upgradeMods.suspensionLevel * 0.012f).coerceAtMost(0.99f)
+                    player.speed *= soften
+                    onJumpLanded?.invoke(airDuration, jumpCoins)
+                    onImpact?.invoke((airDuration * 0.7f).coerceIn(0.3f, 0.9f))
+                }
+            }
+        }
+        val bounce = if (player.isAirborne) 0f else sin(time * 12f + player.id * 1.7f) * 0.034f * (player.speed / 50f)
+        return player.airY + bounce
+    }
+
     private fun updatePlayer(dt: Float) {
+        val mods = upgradeMods
         // Seamless touch override over live phone sensors
         val effectiveSteer = if (abs(inputSteer) > 0.05f) inputSteer else sensorSteer
         val effectiveBrake = inputBrake || sensorBrake
         val effectiveBoost = inputBoost || sensorBoost
 
-        // Nitro boost management
+        // Handbrake rally drift state
+        val wantDrift = inputDrift && !player.isAirborne && player.speed > 18f && !effectiveBrake
+        if (wantDrift) {
+            isDriftingNow = true
+            driftAccumSec += dt
+            raceDriftSec += dt
+            if (abs(effectiveSteer) > 0.15f) {
+                nitro = (nitro + 0.19f * mods.nitroRegenMult * dt).coerceAtMost(1f)
+            }
+        } else if (isDriftingNow) {
+            isDriftingNow = false
+            if (driftAccumSec >= 0.70f && state == RaceState.RACING) {
+                val dCoins = (driftAccumSec * 24f).toInt().coerceIn(10, 110)
+                raceSkillBonusCoins += dCoins
+                onDriftComplete?.invoke(driftAccumSec, dCoins)
+            }
+            driftAccumSec = 0f
+        }
+
+        // Nitro boost management (scaled by Turbo upgrades)
         val isBoosting = effectiveBoost && nitro > 0.02f && !effectiveBrake
         if (isBoosting) {
-            nitro = (nitro - 0.34f * dt).coerceAtLeast(0f)
+            nitro = (nitro - 0.34f * mods.nitroDrainMult * dt).coerceAtLeast(0f)
             raceBoostSec += dt
         } else {
-            nitro = (nitro + 0.11f * dt).coerceAtMost(1f)
+            nitro = (nitro + 0.11f * mods.nitroRegenMult * dt).coerceAtMost(1f)
         }
+
+        val rainWetnessFloor = if (weatherMode == WeatherMode.RAIN) 0.72f else 0f
+        val rainGripPenalty = if (weatherMode == WeatherMode.RAIN) 0.96f else 1.0f
 
         if (track.type.isOpenWorld) {
             // === TRUE 360° OPEN-WORLD FREE-ROAM DRIVING (Savanna, Open Erg, Desert, Oasis Valley) ===
@@ -452,25 +668,34 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
             }
             wasInWater = isWater
             player.inWater = isWater
-            player.wetness = MathUtil.lerp(player.wetness, if (isWater) 1f else 0f, dt * (if (isWater) 2.5f else 0.14f))
+            val targetWet = if (isWater) 1f else rainWetnessFloor
+            player.wetness = MathUtil.lerp(player.wetness, targetWet, dt * (if (isWater) 2.5f else 0.18f))
             if (isWater && player.speed > 18f) {
                 onWaterRumble?.invoke()
             }
 
-            // Powerful off-road Defender 110 top speed & punchy low-end torque across dunes & open plains
-            val maxSpeed = (if (isBoosting) 82f else 64f) *
+            val offFactor = (0.95f + mods.offRoadGripBonus * 0.4f).coerceAtMost(0.99f)
+            val driftFactor = if (isDriftingNow) 0.94f else 1.0f
+            val baseMax = 64f + mods.topSpeedBonusMs
+            val boostMax = 82f + mods.topSpeedBonusMs + mods.nitroSpeedBonusMs
+            val maxSpeed = (if (isBoosting) boostMax else baseMax) *
                 (if (isWater) 0.93f else 1.0f) *
-                (if (offRoad) 0.96f else 1.0f)
+                (if (offRoad) offFactor else 1.0f) *
+                rainGripPenalty * driftFactor
+
             val speedFrac = (player.speed / maxSpeed.coerceAtLeast(1f)).coerceIn(0f, 1f)
-            val accel = if (isBoosting) 58f else MathUtil.lerp(42f, 26f, speedFrac)
+            val accel = (if (isBoosting) 58f else MathUtil.lerp(42f, 26f, speedFrac)) * mods.accelMult
             if (effectiveBrake) {
                 player.speed = (player.speed - 42f * dt).coerceAtLeast(8f)
-            } else if (player.speed < maxSpeed) {
-                player.speed = (player.speed + accel * dt).coerceAtMost(maxSpeed)
-            } else {
-                player.speed = MathUtil.lerp(player.speed, maxSpeed, dt * 1.8f)
+            } else if (!player.isAirborne) {
+                if (player.speed < maxSpeed) {
+                    player.speed = (player.speed + accel * dt).coerceAtMost(maxSpeed)
+                } else {
+                    player.speed = MathUtil.lerp(player.speed, maxSpeed, dt * 1.8f)
+                }
             }
 
+            updateTransmission(player.speed)
             val curMph = (player.speed * 2.23694f).toInt().coerceAtLeast(0)
             if (curMph > raceMaxMph) {
                 raceMaxMph = curMph
@@ -480,17 +705,19 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
                 }
             }
 
-            // Unconstrained 360° yaw steering (right steer decreases yaw -> turns toward -X screen-right)
+            // Unconstrained 360° yaw steering (enhanced tail-out rotation during DRIFT)
+            val driftSteerMult = if (isDriftingNow) 1.42f else 1.0f
             val targetSteer = MathUtil.clamp(effectiveSteer, -1f, 1f) * 0.44f
             player.steerAngle = MathUtil.lerp(player.steerAngle, targetSteer, dt * 9.0f)
             val speedRatio = (player.speed / 74f).coerceIn(0f, 1f)
-            val maxYawRate = MathUtil.lerp(2.35f, 1.50f, speedRatio)
+            val maxYawRate = MathUtil.lerp(2.35f, 1.50f, speedRatio) * mods.steerGripMult * driftSteerMult
             player.yaw -= MathUtil.clamp(effectiveSteer, -1f, 1f) * maxYawRate * dt
 
             // Satisfying off-road sand drift momentum
             val fx = sin(player.yaw)
             val fz = cos(player.yaw)
-            val grip = if (offRoad) 3.9f else 5.8f
+            val baseGrip = (if (offRoad) 3.9f else 5.8f) * mods.steerGripMult * rainGripPenalty
+            val grip = if (isDriftingNow) baseGrip * 0.52f else baseGrip
             val desiredVx = fx * player.speed
             val desiredVz = fz * player.speed
             freeVelX = MathUtil.lerp(freeVelX, desiredVx, (dt * grip).coerceAtMost(1f))
@@ -526,6 +753,7 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
                 passedMidLoop = true
             }
             if (state == RaceState.RACING && !player.finished &&
+                raceMode != RaceMode.FREE_HUNT &&
                 passedMidLoop &&
                 oldS > track.totalLength * 0.75f &&
                 nsAfter.s < track.totalLength * 0.25f &&
@@ -536,22 +764,27 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
                 handlePlayerLapOrFinish()
             }
 
-            // Compute exact 3D ground height + slope pitch & roll right under the Defender's tires!
+            // Compute exact 3D ground height + airborne gravity physics + slope pitch/roll!
             val gy = track.getWorldGroundHeight(freeRoamX, freeRoamZ, nsAfter)
-            val bounce = sin(time * 12f + player.id * 1.7f) * 0.036f * (player.speed / 45f)
-            player.pos.set(freeRoamX, gy + bounce, freeRoamZ)
+            val finalY = resolvePlayerVerticalHeight(dt, gy)
+            player.pos.set(freeRoamX, finalY, freeRoamZ)
 
             val rx = -fz; val rz = fx // Track.right convention (+ = screen-right)
             val hF = track.getWorldGroundHeight(freeRoamX + fx * 1.6f, freeRoamZ + fz * 1.6f)
             val hB = track.getWorldGroundHeight(freeRoamX - fx * 1.6f, freeRoamZ - fz * 1.6f)
             val hR = track.getWorldGroundHeight(freeRoamX + rx * 1.05f, freeRoamZ + rz * 1.05f)
             val hL = track.getWorldGroundHeight(freeRoamX - rx * 1.05f, freeRoamZ - rz * 1.05f)
-            val slopePitch = -kotlin.math.atan2(hF - hB, 3.2f)
-            val slopeRoll = -kotlin.math.atan2(hR - hL, 2.1f) * 0.72f
-            player.slopePitch = MathUtil.lerp(player.slopePitch, slopePitch, (dt * 10f).coerceAtMost(1f))
-            player.roll = MathUtil.lerp(player.roll, -effectiveSteer * 0.075f + slopeRoll, (dt * 8f).coerceAtMost(1f))
+            val targetSlopePitch = if (player.isAirborne) {
+                -kotlin.math.atan2(player.airVelY, player.speed.coerceAtLeast(15f)) * 0.65f
+            } else {
+                -kotlin.math.atan2(hF - hB, 3.2f)
+            }
+            val slopeRoll = if (player.isAirborne) 0f else -kotlin.math.atan2(hR - hL, 2.1f) * 0.72f
+            player.slopePitch = MathUtil.lerp(player.slopePitch, targetSlopePitch, (dt * 10f).coerceAtMost(1f))
+            player.roll = MathUtil.lerp(player.roll, -effectiveSteer * 0.085f + slopeRoll, (dt * 8f).coerceAtMost(1f))
             player.pitch = MathUtil.lerp(player.pitch, if (isBoosting) -0.045f else if (effectiveBrake) 0.055f else 0f, dt * 7.0f)
-            player.headingOffset = 0f
+            val driftVisual = if (isDriftingNow) effectiveSteer * 0.30f else 0f
+            player.headingOffset = MathUtil.lerp(player.headingOffset, driftVisual, (dt * 8f).coerceAtMost(1f))
             player.wheelSpin += player.speed * dt * 2.15f
 
             // Return-to-track compass indicator when roaming outside the track corridor
@@ -581,11 +814,37 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
         }
         wasInWater = isWater
         player.inWater = isWater
-        player.wetness = MathUtil.lerp(player.wetness, if (isWater) 1f else 0f, dt * (if (isWater) 2.5f else 0.14f))
+        val targetWet = if (isWater) 1f else rainWetnessFloor
+        player.wetness = MathUtil.lerp(player.wetness, targetWet, dt * (if (isWater) 2.5f else 0.18f))
         if (isWater && player.speed > 18f) {
             onWaterRumble?.invoke()
         }
 
+        val offSpeedFactor = (when (track.type) {
+            TrackType.OFFROAD, TrackType.FOREST, TrackType.COASTAL -> 0.92f
+            else -> 0.86f
+        } + mods.offRoadGripBonus).coerceAtMost(0.99f)
+        val driftFactor = if (isDriftingNow) 0.94f else 1.0f
+        val baseMax = 64f + mods.topSpeedBonusMs
+        val boostMax = 82f + mods.topSpeedBonusMs + mods.nitroSpeedBonusMs
+        val maxSpeed = (if (isBoosting) boostMax else baseMax) *
+            (if (isWater) 0.93f else 1.0f) *
+            (if (offRoad) offSpeedFactor else 1.0f) *
+            rainGripPenalty * driftFactor
+
+        val speedFrac = (player.speed / maxSpeed.coerceAtLeast(1f)).coerceIn(0f, 1f)
+        val accel = (if (isBoosting) 58f else MathUtil.lerp(42f, 26f, speedFrac)) * mods.accelMult
+        if (effectiveBrake) {
+            player.speed = (player.speed - 40f * dt).coerceAtLeast(10f)
+        } else if (!player.isAirborne) {
+            if (player.speed < maxSpeed) {
+                player.speed = (player.speed + accel * dt).coerceAtMost(maxSpeed)
+            } else {
+                player.speed = MathUtil.lerp(player.speed, maxSpeed, dt * 1.8f)
+            }
+        }
+
+        updateTransmission(player.speed)
         val curMph = (player.speed * 2.23694f).toInt().coerceAtLeast(0)
         if (curMph > raceMaxMph) {
             raceMaxMph = curMph
@@ -595,28 +854,11 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
             }
         }
 
-        val offSpeedFactor = when (track.type) {
-            TrackType.OFFROAD, TrackType.FOREST, TrackType.COASTAL -> 0.92f
-            else -> 0.86f
-        }
-        val maxSpeed = (if (isBoosting) 82f else 64f) *
-            (if (isWater) 0.93f else 1.0f) *
-            (if (offRoad) offSpeedFactor else 1.0f)
-
-        val speedFrac = (player.speed / maxSpeed.coerceAtLeast(1f)).coerceIn(0f, 1f)
-        val accel = if (isBoosting) 58f else MathUtil.lerp(42f, 26f, speedFrac)
-        if (effectiveBrake) {
-            player.speed = (player.speed - 40f * dt).coerceAtLeast(10f)
-        } else if (player.speed < maxSpeed) {
-            player.speed = (player.speed + accel * dt).coerceAtMost(maxSpeed)
-        } else {
-            player.speed = MathUtil.lerp(player.speed, maxSpeed, dt * 1.8f)
-        }
-
         val targetSteer = MathUtil.clamp(effectiveSteer, -1f, 1f) * 0.42f
         player.steerAngle = MathUtil.lerp(player.steerAngle, targetSteer, dt * 9.0f)
 
-        val latTargetVel = effectiveSteer * (16.0f + player.speed * 0.16f)
+        val driftLatMult = if (isDriftingNow) 1.36f else 1.0f
+        val latTargetVel = effectiveSteer * (16.0f + player.speed * 0.16f) * mods.steerGripMult * driftLatMult
         player.lateralVel = MathUtil.lerp(player.lateralVel, latTargetVel, dt * 7.2f)
         player.lateral += player.lateralVel * dt
 
@@ -639,7 +881,8 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
         offTrackDistM = (abs(player.lateral) - sample.halfWidth).coerceAtLeast(0f).toInt()
         returnArrowDeg = if (isOffTrack) (if (player.lateral > 0f) -48f else 48f) else 0f
 
-        player.headingOffset = MathUtil.lerp(player.headingOffset, effectiveSteer * 0.24f, dt * 8.0f)
+        val visualYawAngle = effectiveSteer * (if (isDriftingNow) 0.44f else 0.24f)
+        player.headingOffset = MathUtil.lerp(player.headingOffset, visualYawAngle, dt * 8.0f)
         player.roll = MathUtil.lerp(player.roll, -effectiveSteer * 0.085f, dt * 8.0f)
         player.pitch = MathUtil.lerp(player.pitch, if (isBoosting) -0.045f else if (effectiveBrake) 0.055f else 0f, dt * 7.0f)
 
@@ -647,26 +890,72 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
         player.wheelSpin += player.speed * dt * 2.15f
     }
 
+    private fun sampleGhostAt(tSec: Float): GhostSample? {
+        val list = bestGhostByTrack[track.type] ?: return null
+        if (list.isEmpty()) return null
+        if (tSec <= list.first().t) return list.first()
+        if (tSec >= list.last().t) return list.last()
+        var lo = 0
+        var hi = list.size - 1
+        while (lo + 1 < hi) {
+            val mid = (lo + hi) ushr 1
+            if (list[mid].t <= tSec) lo = mid else hi = mid
+        }
+        val a = list[lo]
+        val b = list[hi]
+        val span = (b.t - a.t).coerceAtLeast(1e-4f)
+        val frac = ((tSec - a.t) / span).coerceIn(0f, 1f)
+        val dyaw = MathUtil.wrapAngle(b.yaw - a.yaw)
+        return GhostSample(
+            t = tSec,
+            x = MathUtil.lerp(a.x, b.x, frac),
+            y = MathUtil.lerp(a.y, b.y, frac),
+            z = MathUtil.lerp(a.z, b.z, frac),
+            yaw = a.yaw + dyaw * frac,
+            slopePitch = MathUtil.lerp(a.slopePitch, b.slopePitch, frac),
+            roll = MathUtil.lerp(a.roll, b.roll, frac)
+        )
+    }
+
+    private fun finishPlayerRace(forcedRank: Int? = null) {
+        player.finished = true
+        player.finishTime = raceTime
+        onLapComplete?.invoke()
+        val isNewOrFirstBest = (bestTime == 0f || raceTime < bestTime)
+        if (raceMode != RaceMode.FREE_HUNT && isNewOrFirstBest) {
+            bestTime = raceTime
+            if (raceMode == RaceMode.TIME_TRIAL && recordingGhost.size >= 4) {
+                bestGhostByTrack[track.type] = recordingGhost.toList()
+            }
+        }
+        val finalRank = forcedRank ?: getPlayerRank()
+        val finalStats = RaceStats(
+            trackType = track.type,
+            overtakes = raceOvertakes,
+            waterCrossings = raceWaterCrossings,
+            boostSec = raceBoostSec,
+            maxSpeedMph = raceMaxMph,
+            usedSensors = false,
+            usedWheel = false,
+            gemsCollected = raceGemsCollected,
+            gemCoins = raceGemCoins,
+            jumpsCount = raceJumpsCount,
+            maxAirSec = raceMaxAirSec,
+            driftSec = raceDriftSec,
+            skillBonusCoins = raceSkillBonusCoins,
+            difficultyMult = difficulty.rewardMult
+        )
+        state = RaceState.FINISHED
+        onRaceFinished?.invoke(finalRank, raceTime, finalStats)
+    }
+
     private fun handlePlayerLapOrFinish() {
-        if (player.lap > totalLaps) {
-            player.finished = true
-            player.finishTime = raceTime
+        if (raceMode == RaceMode.FREE_HUNT) {
             onLapComplete?.invoke()
-            if (bestTime == 0f || raceTime < bestTime) bestTime = raceTime
-            val finalRank = getPlayerRank()
-            val finalStats = RaceStats(
-                trackType = track.type,
-                overtakes = raceOvertakes,
-                waterCrossings = raceWaterCrossings,
-                boostSec = raceBoostSec,
-                maxSpeedMph = raceMaxMph,
-                usedSensors = false,
-                usedWheel = false,
-                gemsCollected = raceGemsCollected,
-                gemCoins = raceGemCoins
-            )
-            state = RaceState.FINISHED
-            onRaceFinished?.invoke(finalRank, raceTime, finalStats)
+            return
+        }
+        if (player.lap > totalLaps) {
+            finishPlayerRace()
         } else {
             onLapComplete?.invoke()
         }
@@ -675,7 +964,8 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
     private fun updateAI(car: CarEntity, dt: Float) {
         val sample = track.sampleAtS(car.s)
         car.inWater = sample.waterDepth > 0.08f
-        car.wetness = MathUtil.lerp(car.wetness, if (car.inWater) 1f else 0f, dt * (if (car.inWater) 2.5f else 0.14f))
+        val targetWet = if (car.inWater) 1f else if (weatherMode == WeatherMode.RAIN) 0.72f else 0f
+        car.wetness = MathUtil.lerp(car.wetness, targetWet, dt * (if (car.inWater) 2.5f else 0.14f))
 
         car.aiLaneTimer -= dt
         if (car.aiLaneTimer <= 0f) {
@@ -683,12 +973,12 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
             car.aiTargetLat = (rng.nextFloat() * 1.65f - 0.825f) * (sample.halfWidth - 2.0f)
         }
 
-        // Gentle rubber-banding so the 12-car desert pack stays exciting and cinematic!
+        // Gentle rubber-banding & difficulty speed scaling
         val playerProg = player.progress(track.totalLength)
         val aiProg = car.progress(track.totalLength)
         val gap = playerProg - aiProg // positive means player is ahead
-        val rubberBand = MathUtil.clamp(gap * 0.085f, -7.5f, 12.5f)
-        val targetSpeed = (car.aiBaseSpeed + rubberBand) * (if (car.inWater) 0.93f else 1f)
+        val rubberBand = if (raceMode == RaceMode.FREE_HUNT) 0f else MathUtil.clamp(gap * 0.085f, -7.5f, 12.5f)
+        val targetSpeed = (car.aiBaseSpeed * difficulty.aiSpeedMult + rubberBand) * (if (car.inWater) 0.93f else 1f)
         val launchRate = if (car.speed < 36f) 3.1f else 2.2f
         car.speed = MathUtil.lerp(car.speed, targetSpeed, (dt * launchRate).coerceAtMost(1f))
 
@@ -710,29 +1000,17 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
         if (car.s >= track.totalLength) {
             car.s -= track.totalLength
             if (state == RaceState.RACING && !car.finished) {
+                if (raceMode == RaceMode.FREE_HUNT) {
+                    if (car.isPlayer) onLapComplete?.invoke()
+                    return
+                }
                 car.lap++
                 if (car.lap > totalLaps) {
-                    car.finished = true
-                    car.finishTime = raceTime
                     if (car.isPlayer) {
-                        onLapComplete?.invoke()
-                        if (bestTime == 0f || raceTime < bestTime) bestTime = raceTime
-                        val finalRank = getPlayerRank()
-                        val finalStats = RaceStats(
-                            trackType = track.type,
-                            overtakes = raceOvertakes,
-                            waterCrossings = raceWaterCrossings,
-                            boostSec = raceBoostSec,
-                            maxSpeedMph = raceMaxMph,
-                            usedSensors = false,
-                            usedWheel = false,
-                            gemsCollected = raceGemsCollected,
-                            gemCoins = raceGemCoins
-                        )
-                        state = RaceState.FINISHED
-                        onRaceFinished?.invoke(finalRank, raceTime, finalStats)
+                        finishPlayerRace()
                     } else {
-                        // Ignore AI finish
+                        car.finished = true
+                        car.finishTime = raceTime
                     }
                 } else if (car.isPlayer) {
                     onLapComplete?.invoke()
@@ -791,7 +1069,7 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
         }
     }
 
-    private fun syncAllCarTransforms() {
+    private fun syncAllCarTransforms(dt: Float = 0.016f) {
         for (c in cars) {
             if (c.isPlayer && freeRoamActive && (state == RaceState.RACING || state == RaceState.FINISHED)) {
                 continue
@@ -800,12 +1078,21 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
             val wx = sample.center.x + sample.right.x * c.lateral
             val wz = sample.center.z + sample.right.z * c.lateral
             val gy = if (track.type.isOpenWorld) track.getWorldGroundHeight(wx, wz, sample) else track.getGroundHeight(c.s, c.lateral)
-            val bounce = sin(time * 12f + c.id * 1.7f) * 0.032f * (c.speed / 45f)
-            c.pos.set(wx, gy + bounce, wz)
+            if (c.isPlayer && state == RaceState.RACING) {
+                val fy = resolvePlayerVerticalHeight(dt, gy)
+                c.pos.set(wx, fy, wz)
+            } else {
+                val bounce = sin(time * 12f + c.id * 1.7f) * 0.032f * (c.speed / 45f)
+                c.pos.set(wx, gy + bounce, wz)
+            }
             c.yaw = sample.yaw - c.headingOffset
             // Match real 3D track slope angle so climbing hills and dipping into the oasis river feels grounded
             val horiz = kotlin.math.sqrt(sample.forward.x * sample.forward.x + sample.forward.z * sample.forward.z).coerceAtLeast(1e-4f)
-            val slopePitch = -kotlin.math.atan2(sample.forward.y, horiz)
+            val slopePitch = if (c.isPlayer && c.isAirborne) {
+                -kotlin.math.atan2(c.airVelY, c.speed.coerceAtLeast(15f)) * 0.65f
+            } else {
+                -kotlin.math.atan2(sample.forward.y, horiz)
+            }
             c.slopePitch = MathUtil.lerp(c.slopePitch, slopePitch, 0.28f)
         }
     }
@@ -914,7 +1201,7 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
             val dz = gem.pos.z - p.pos.z
             if (dx * dx + dz * dz < pickupDist2) {
                 gem.collected = true
-                gem.respawnTimer = 24f
+                gem.respawnTimer = if (raceMode == RaceMode.FREE_HUNT) 7.5f else 24f
                 raceGemsCollected++
                 raceGemCoins += gem.tier.coinValue
                 nitro = (nitro + gem.tier.nitroBonus).coerceAtMost(1f)
@@ -933,6 +1220,7 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
     }
 
     fun getPlayerRank(): Int {
+        if (raceMode != RaceMode.RALLY) return 1
         val pProg = player.progress(track.totalLength)
         var rank = 1
         for (i in 1 until cars.size) {
@@ -941,13 +1229,58 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
         return rank
     }
 
+    private var cachedOutlineTrackType: TrackType? = null
+    private var cachedOutlineXZ: FloatArray = FloatArray(0)
+
+    private fun getCachedOutlineXZ(): FloatArray {
+        val curTrack = track
+        if (cachedOutlineTrackType == curTrack.type && cachedOutlineXZ.isNotEmpty()) {
+            return cachedOutlineXZ
+        }
+        val pts = 55
+        val arr = FloatArray(pts * 2)
+        val step = (curTrack.segmentCount / pts).coerceAtLeast(1)
+        for (i in 0 until pts) {
+            val s = curTrack.sampleAtIndex((i * step) % curTrack.segmentCount)
+            arr[i * 2] = s.center.x
+            arr[i * 2 + 1] = s.center.z
+        }
+        cachedOutlineTrackType = curTrack.type
+        cachedOutlineXZ = arr
+        return arr
+    }
+
     fun getSnapshot(): HudSnapshot {
         val mph = (player.speed * 2.23694f).toInt().coerceAtLeast(0)
+        val kmh = (player.speed * 3.6f).toInt().coerceAtLeast(0)
         val cd = kotlin.math.ceil(countdownTimer).toInt().coerceIn(0, 3)
+
+        val rivals = if (raceMode == RaceMode.TIME_TRIAL) {
+            FloatArray(0)
+        } else {
+            val arr = FloatArray((cars.size - 1).coerceAtLeast(0) * 2)
+            for (i in 1 until cars.size) {
+                arr[(i - 1) * 2] = cars[i].pos.x
+                arr[(i - 1) * 2 + 1] = cars[i].pos.z
+            }
+            arr
+        }
+
+        val activeGems = gems
+        val rareList = ArrayList<Float>(activeGems.size * 3)
+        for (g in activeGems) {
+            if (!g.collected && g.tier.ordinal >= GemTier.GOLD.ordinal) {
+                rareList.add(g.pos.x)
+                rareList.add(g.pos.z)
+                rareList.add(g.tier.ordinal.toFloat())
+            }
+        }
+        val gemsRadar = rareList.toFloatArray()
+
         return HudSnapshot(
             state = state,
             rank = getPlayerRank(),
-            totalCars = cars.size,
+            totalCars = if (raceMode == RaceMode.TIME_TRIAL) 1 else cars.size,
             speedMph = mph,
             lap = player.lap.coerceAtMost(totalLaps),
             totalLaps = totalLaps,
@@ -965,7 +1298,20 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
             isOffTrack = isOffTrack,
             offTrackDistM = offTrackDistM,
             returnArrowDeg = returnArrowDeg,
-            isBraking = (inputBrake || sensorBrake) && state == RaceState.RACING
+            isBraking = (inputBrake || sensorBrake) && state == RaceState.RACING,
+            speedKmh = kmh,
+            rpmNorm = currentRpmNorm,
+            gear = currentGear,
+            isDrifting = isDriftingNow && state == RaceState.RACING,
+            isAirborne = player.isAirborne && state == RaceState.RACING,
+            raceMode = raceMode,
+            huntRemainingSec = huntRemainingSec,
+            playerX = player.pos.x,
+            playerZ = player.pos.z,
+            playerYaw = player.yaw,
+            rivalsXZ = rivals,
+            gemsRadar = gemsRadar,
+            trackOutlineXZ = getCachedOutlineXZ()
         )
     }
 }
