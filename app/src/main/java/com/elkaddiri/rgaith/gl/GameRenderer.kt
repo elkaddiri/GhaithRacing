@@ -97,7 +97,7 @@ class GameRenderer(
     private var plateTex = 0
 
     // Shadow Map FBO
-    private val shadowSize = 2048
+    private val shadowSize = 1024
     private var shadowFbo = 0
     private var shadowDepthTex = 0
 
@@ -232,7 +232,16 @@ class GameRenderer(
     }
 
     private fun ensureSceneFbo(width: Int, height: Int) {
-        if (sceneFbo != 0 && fboWidth == width && fboHeight == height) return
+        val targetPixels = 1_150_000f
+        val rawPixels = width.toFloat() * height.toFloat()
+        val scale = if (rawPixels > targetPixels) {
+            kotlin.math.sqrt(targetPixels / rawPixels).coerceIn(0.68f, 1.0f)
+        } else {
+            1.0f
+        }
+        val scaledW = (width * scale).toInt().coerceAtLeast(360)
+        val scaledH = (height * scale).toInt().coerceAtLeast(480)
+        if (sceneFbo != 0 && fboWidth == scaledW && fboHeight == scaledH) return
         if (sceneFbo != 0) {
             GLES30.glDeleteFramebuffers(1, intArrayOf(sceneFbo), 0)
             GLES30.glDeleteTextures(1, intArrayOf(sceneColorTex), 0)
@@ -240,8 +249,8 @@ class GameRenderer(
             sceneFbo = 0
         }
 
-        fboWidth = width
-        fboHeight = height
+        fboWidth = scaledW
+        fboHeight = scaledH
 
         val fbos = IntArray(1)
         val texs = IntArray(1)
@@ -258,7 +267,7 @@ class GameRenderer(
         val pixType = if (useHalfFloatFbo) GLES30.GL_HALF_FLOAT else GLES30.GL_UNSIGNED_BYTE
         GLES30.glTexImage2D(
             GLES30.GL_TEXTURE_2D, 0, internalFmt,
-            width, height, 0, GLES30.GL_RGBA, pixType, null
+            scaledW, scaledH, 0, GLES30.GL_RGBA, pixType, null
         )
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
@@ -266,7 +275,7 @@ class GameRenderer(
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
 
         GLES30.glBindRenderbuffer(GLES30.GL_RENDERBUFFER, sceneDepthRbo)
-        GLES30.glRenderbufferStorage(GLES30.GL_RENDERBUFFER, GLES30.GL_DEPTH_COMPONENT24, width, height)
+        GLES30.glRenderbufferStorage(GLES30.GL_RENDERBUFFER, GLES30.GL_DEPTH_COMPONENT24, scaledW, scaledH)
 
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, sceneFbo)
         GLES30.glFramebufferTexture2D(GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, GLES30.GL_TEXTURE_2D, sceneColorTex, 0)
@@ -297,7 +306,7 @@ class GameRenderer(
 
     override fun onDrawFrame(gl: GL10?) {
         val now = System.nanoTime()
-        val dt = ((now - lastFrameNs) / 1_000_000_000.0).toFloat().coerceIn(0.001f, 0.05f)
+        val dt = ((now - lastFrameNs) / 1_000_000_000.0).toFloat().coerceIn(0.001f, 0.10f)
         lastFrameNs = now
 
         // Update all hardware sensors & feed live steering / brake / nitro / daylight into engine
@@ -324,14 +333,14 @@ class GameRenderer(
         boostSmooth = MathUtil.lerp(boostSmooth, if (isBoosting) 1f else 0f, dt * 6f)
 
         audio.setParams(
-            speedNorm = (p.speed / 50f),
+            speedNorm = (p.speed / 62f),
             isBoosting = isBoosting,
             isInWater = p.inWater,
             isActive = (engine.state == RaceState.RACING || engine.state == RaceState.COUNTDOWN)
         )
 
         // Multi-angle camera system with dynamic FOV, subtle banking & suspension feel
-        val speedNorm = (p.speed / 58f).coerceIn(0f, 1.15f)
+        val speedNorm = (p.speed / 74f).coerceIn(0f, 1.15f)
         val activeMode = cameraMode
         val modeFovOffset = when (activeMode) {
             CameraMode.CHASE -> 0f
@@ -341,7 +350,7 @@ class GameRenderer(
             CameraMode.WHEEL -> 2f
             CameraMode.CINEMATIC -> 1f
         }
-        val targetFov = 56f + modeFovOffset + speedNorm * 6.5f + boostSmooth * 10f
+        val targetFov = 57f + modeFovOffset + speedNorm * 10.5f + boostSmooth * 12.0f
 
         val aspect = screenWidth.toFloat() / screenHeight.toFloat()
         val forwardX = sin(p.yaw)
@@ -601,8 +610,10 @@ class GameRenderer(
 
         // === PASS 2: Main Linear PBR Render Pass (into Offscreen Scene FBO) ===
         val targetFbo = if (sceneFbo != 0) sceneFbo else 0
+        val targetW = if (targetFbo != 0) fboWidth else screenWidth
+        val targetH = if (targetFbo != 0) fboHeight else screenHeight
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, targetFbo)
-        GLES30.glViewport(0, 0, screenWidth, screenHeight)
+        GLES30.glViewport(0, 0, targetW, targetH)
         GLES30.glClearColor(tr.skyHorizon[0], tr.skyHorizon[1], tr.skyHorizon[2], 1.0f)
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
 
@@ -840,7 +851,7 @@ class GameRenderer(
 
         // 2f. Sun-lit Dust Plumes, Oasis Water Sprays & Nitro Exhaust Flames
         particles.draw(
-            particleShader, viewProjMat, screenHeight.toFloat(),
+            particleShader, viewProjMat, targetH.toFloat(),
             camPos.x, camPos.y, camPos.z,
             sunDir.x, sunDir.y, sunDir.z
         )
@@ -855,7 +866,7 @@ class GameRenderer(
             GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, sceneColorTex)
             postShader.setInt("uSceneTex", 0)
-            postShader.setVec2("uTexelSize", 1f / screenWidth.toFloat(), 1f / screenHeight.toFloat())
+            postShader.setVec2("uTexelSize", 1f / fboWidth.toFloat(), 1f / fboHeight.toFloat())
             postShader.setFloat("uBoostAmt", boostSmooth)
             postShader.setFloat("uSpeedNorm", speedNorm)
             quadMesh.draw()
@@ -872,16 +883,16 @@ class GameRenderer(
     }
 
     private fun renderShadowPass(player: CarEntity, fx: Float, fz: Float, sunDir: Vec3) {
-        val focusX = player.pos.x + fx * 12f
+        val focusX = player.pos.x + fx * 10f
         val focusY = player.pos.y
-        val focusZ = player.pos.z + fz * 12f
+        val focusZ = player.pos.z + fz * 10f
 
         val sunPosX = focusX + sunDir.x * 68f
         val sunPosY = focusY + sunDir.y * 68f
         val sunPosZ = focusZ + sunDir.z * 68f
 
         Matrix.setLookAtM(lightViewMat, 0, sunPosX, sunPosY, sunPosZ, focusX, focusY, focusZ, 0f, 1f, 0f)
-        Matrix.orthoM(lightProjMat, 0, -28f, 28f, -28f, 28f, 10f, 160f)
+        Matrix.orthoM(lightProjMat, 0, -24f, 24f, -24f, 24f, 10f, 160f)
         Matrix.multiplyMM(lightSpaceMat, 0, lightProjMat, 0, lightViewMat, 0)
 
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, shadowFbo)

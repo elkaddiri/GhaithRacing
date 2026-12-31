@@ -1780,7 +1780,7 @@ object MeshBuilder {
     fun buildWheel(): GpuMesh = uploadInterleaved(buildWheelFloats(), 10, listOf(3, 3, 4))
 
     internal fun buildWheelFloats(): FloatArray {
-        val out = FloatList(22000)
+        val out = FloatList(12000)
         val rubberDark = floatArrayOf(0.11f, 0.11f, 0.11f, 0.20f)
         val rubberTread = floatArrayOf(0.15f, 0.14f, 0.13f, 0.20f)
         val gunmetal = floatArrayOf(0.24f, 0.26f, 0.28f, 0.72f)
@@ -1789,7 +1789,7 @@ object MeshBuilder {
         val brakeCaliper = floatArrayOf(0.78f, 0.12f, 0.08f, 0.72f)
 
         // Rounded tire sidewall & barrel profile along X axle
-        val segs = 24
+        val segs = 18
         val profX = floatArrayOf(-0.185f, -0.225f, -0.178f, 0.0f, 0.178f, 0.225f, 0.185f)
         val profR = floatArrayOf( 0.268f,  0.405f,  0.476f, 0.484f, 0.476f, 0.405f, 0.268f)
         // Approximate cross-section outward radial normal components (nx, nr)
@@ -1818,8 +1818,8 @@ object MeshBuilder {
             }
         }
 
-        // 20 Staggered deep-lug all-terrain tread blocks (outer shoulders + alternating center blocks)
-        val lugCount = 20
+        // 14 Staggered deep-lug all-terrain tread blocks (outer shoulders + alternating center blocks)
+        val lugCount = 14
         for (i in 0 until lugCount) {
             val a = (i / lugCount.toFloat()) * 2f * PI.toFloat()
             val cy = cos(a) * 0.488f
@@ -1827,38 +1827,38 @@ object MeshBuilder {
             pushBox(out, -0.145f, cy, cz, 0.115f, 0.056f, 0.072f, rubberTread[0], rubberTread[1], rubberTread[2], rubberTread[3])
             pushBox(out,  0.145f, cy, cz, 0.115f, 0.056f, 0.072f, rubberTread[0], rubberTread[1], rubberTread[2], rubberTread[3])
 
-            val ca = a + 0.155f
+            val ca = a + 0.22f
             val mOff = if (i % 2 == 0) 0.036f else -0.036f
             pushBox(out, mOff, cos(ca) * 0.490f, sin(ca) * 0.490f, 0.088f, 0.052f, 0.076f, rubberDark[0], rubberDark[1], rubberDark[2], rubberDark[3])
         }
 
         // Deep-dish gunmetal rim barrel & center hub
-        pushCylinder(out, 0f, 0f, 0f, 0.272f, 0.37f, 20, 'x', gunmetal[0], gunmetal[1], gunmetal[2], gunmetal[3])
-        pushCylinder(out, 0f, 0f, 0f, 0.095f, 0.45f, 14, 'x', silverAlloy[0], silverAlloy[1], silverAlloy[2], silverAlloy[3])
-        pushCylinder(out, 0f, 0f, 0f, 0.058f, 0.47f, 12, 'x', gunmetal[0], gunmetal[1], gunmetal[2], gunmetal[3])
+        pushCylinder(out, 0f, 0f, 0f, 0.272f, 0.37f, 16, 'x', gunmetal[0], gunmetal[1], gunmetal[2], gunmetal[3])
+        pushCylinder(out, 0f, 0f, 0f, 0.095f, 0.45f, 10, 'x', silverAlloy[0], silverAlloy[1], silverAlloy[2], silverAlloy[3])
+        pushCylinder(out, 0f, 0f, 0f, 0.058f, 0.47f, 8, 'x', gunmetal[0], gunmetal[1], gunmetal[2], gunmetal[3])
 
-        // Beadlock rings on both faces + 12 perimeter beadlock bolts
+        // Beadlock rings on both faces + 8 perimeter beadlock bolts
         for (sideX in floatArrayOf(-0.195f, 0.195f)) {
-            pushCylinder(out, sideX, 0f, 0f, 0.275f, 0.028f, 20, 'x', silverAlloy[0], silverAlloy[1], silverAlloy[2], silverAlloy[3])
-            pushCylinder(out, sideX * 0.94f, 0f, 0f, 0.228f, 0.032f, 20, 'x', gunmetal[0], gunmetal[1], gunmetal[2], gunmetal[3])
-            for (b in 0 until 12) {
-                val ba = (b / 12f) * 2f * PI.toFloat()
-                pushCylinder(out, sideX + (if (sideX > 0) 0.012f else -0.012f), cos(ba) * 0.252f, sin(ba) * 0.252f, 0.011f, 0.014f, 6, 'x', silverAlloy[0], silverAlloy[1], silverAlloy[2], silverAlloy[3])
+            pushCylinder(out, sideX, 0f, 0f, 0.275f, 0.028f, 16, 'x', silverAlloy[0], silverAlloy[1], silverAlloy[2], silverAlloy[3])
+            pushCylinder(out, sideX * 0.94f, 0f, 0f, 0.228f, 0.032f, 16, 'x', gunmetal[0], gunmetal[1], gunmetal[2], gunmetal[3])
+            for (b in 0 until 8) {
+                val ba = (b / 8f) * 2f * PI.toFloat()
+                pushCylinder(out, sideX + (if (sideX > 0) 0.012f else -0.012f), cos(ba) * 0.252f, sin(ba) * 0.252f, 0.012f, 0.014f, 4, 'x', silverAlloy[0], silverAlloy[1], silverAlloy[2], silverAlloy[3])
             }
             // 5 sculpted Y-spokes + lug nuts
             val faceX = sideX * 1.06f
             for (i in 0 until 5) {
                 val a = (i / 5f) * 2f * PI.toFloat()
                 val stemEnd = Vec3(faceX, cos(a) * 0.145f, sin(a) * 0.145f)
-                pushTube(out, Vec3(faceX, 0f, 0f), stemEnd, 0.026f, 0.028f, 6, silverAlloy[0], silverAlloy[1], silverAlloy[2], silverAlloy[3])
-                pushTube(out, stemEnd, Vec3(sideX, cos(a - 0.24f) * 0.240f, sin(a - 0.24f) * 0.240f), 0.020f, 0.022f, 6, silverAlloy[0], silverAlloy[1], silverAlloy[2], silverAlloy[3])
-                pushTube(out, stemEnd, Vec3(sideX, cos(a + 0.24f) * 0.240f, sin(a + 0.24f) * 0.240f), 0.020f, 0.022f, 6, silverAlloy[0], silverAlloy[1], silverAlloy[2], silverAlloy[3])
-                pushCylinder(out, faceX * 1.05f, cos(a + 0.628f) * 0.068f, sin(a + 0.628f) * 0.068f, 0.013f, 0.018f, 6, 'x', silverAlloy[0], silverAlloy[1], silverAlloy[2], silverAlloy[3])
+                pushTube(out, Vec3(faceX, 0f, 0f), stemEnd, 0.026f, 0.028f, 4, silverAlloy[0], silverAlloy[1], silverAlloy[2], silverAlloy[3])
+                pushTube(out, stemEnd, Vec3(sideX, cos(a - 0.24f) * 0.240f, sin(a - 0.24f) * 0.240f), 0.020f, 0.022f, 4, silverAlloy[0], silverAlloy[1], silverAlloy[2], silverAlloy[3])
+                pushTube(out, stemEnd, Vec3(sideX, cos(a + 0.24f) * 0.240f, sin(a + 0.24f) * 0.240f), 0.020f, 0.022f, 4, silverAlloy[0], silverAlloy[1], silverAlloy[2], silverAlloy[3])
+                pushCylinder(out, faceX * 1.05f, cos(a + 0.628f) * 0.068f, sin(a + 0.628f) * 0.068f, 0.013f, 0.018f, 4, 'x', silverAlloy[0], silverAlloy[1], silverAlloy[2], silverAlloy[3])
             }
         }
 
         // Internal ventilated steel brake disc & red anodized brake caliper
-        pushCylinder(out, 0f, 0f, 0f, 0.195f, 0.18f, 16, 'x', brakeRotor[0], brakeRotor[1], brakeRotor[2], brakeRotor[3])
+        pushCylinder(out, 0f, 0f, 0f, 0.195f, 0.18f, 12, 'x', brakeRotor[0], brakeRotor[1], brakeRotor[2], brakeRotor[3])
         pushBox(out, 0f, 0.155f, -0.115f, 0.22f, 0.095f, 0.075f, brakeCaliper[0], brakeCaliper[1], brakeCaliper[2], brakeCaliper[3])
 
         return out.toArray()

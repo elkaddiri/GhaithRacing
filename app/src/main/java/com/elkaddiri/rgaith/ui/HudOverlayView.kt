@@ -383,7 +383,7 @@ class HudOverlayView(context: Context) : View(context) {
         canvas.drawText("Developed by Mourad El kaddiri · elkaddirimourad@gmail.com", w * 0.5f, h * 0.946f, subPaint)
         subPaint.textSize = 10f * dp
         subPaint.color = Color.argb(180, 255, 224, 178)
-        canvas.drawText("com.elkaddiri.rgaith · v2.0.2", w * 0.5f, h * 0.970f, subPaint)
+        canvas.drawText("com.elkaddiri.rgaith · v2.0.3", w * 0.5f, h * 0.970f, subPaint)
         subPaint.color = Color.argb(235, 255, 224, 178)
 
         // Interactive Track Biome Selector Bar right above RACE button (10 selectable biomes!)
@@ -710,7 +710,7 @@ class HudOverlayView(context: Context) : View(context) {
             fillPaint.color = Color.rgb(255, 214, 120)
             canvas.drawCircle(dotX, tiltY + tiltH * 0.5f, 5f * dp, fillPaint)
 
-            // Live compass + active boost trigger badge
+            // Live compass + active boost / brake trigger badge
             subPaint.textSize = 10.5f * dp
             val extra = buildString {
                 if (sensorInfo.hasMagnet || sensorInfo.hasRotation) {
@@ -718,6 +718,8 @@ class HudOverlayView(context: Context) : View(context) {
                 }
                 if (sensorInfo.shakeBoostActive) append("  ⚡SHAKE")
                 if (sensorInfo.proxBoostActive) append("  ✋PROX")
+                if (sensorInfo.tiltBoostActive) append("  ⚡TILT")
+                if (sensorInfo.brakeActive || snap.isBraking) append("  🛑BRAKE")
             }.trim()
             if (extra.isNotEmpty()) {
                 canvas.drawText(extra, w * 0.5f, 118f * dp, subPaint)

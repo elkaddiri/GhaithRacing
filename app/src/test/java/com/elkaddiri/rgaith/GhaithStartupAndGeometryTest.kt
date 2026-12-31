@@ -94,6 +94,36 @@ class GhaithStartupAndGeometryTest {
     }
 
     @Test
+    fun highSpeedAccelerationAndNoSlowMotionClamp() {
+        for (type in arrayOf(TrackType.CANYON, TrackType.DESERT)) {
+            val engine = GameEngine(DesertTrack(type))
+            engine.startRace()
+            // Advance past 2.6s countdown
+            repeat(60) { engine.step(0.05f) }
+            assertEquals(RaceState.RACING, engine.state)
+
+            // Normal throttle (3.0 seconds) should reach >= 58 m/s (~130 mph)
+            repeat(60) { engine.step(0.05f) }
+            assertTrue(
+                "${type.name} base speed (${engine.player.speed}) should exceed 58 m/s",
+                engine.player.speed >= 58f
+            )
+
+            // Engage Nitro boost (1.5 seconds) -> should exceed 74 m/s (~165 mph)
+            engine.inputBoost = true
+            repeat(20) { engine.step(0.075f) }
+            assertTrue(
+                "${type.name} nitro speed (${engine.player.speed}) should exceed 74 m/s",
+                engine.player.speed >= 74f
+            )
+            assertTrue(
+                "0.075s frame step should not be clamped down to slow-motion 0.05s",
+                engine.raceTime > 3.0f + 20 * 0.070f
+            )
+        }
+    }
+
+    @Test
     fun shaderSourcesContainNoLeftoverTyposAndMatchExpectedUniforms() {
         val terrain = Shaders.TERRAIN_FRAG
         assertTrue("roadOrganic must be used instead of undeclared rockOrganic", !terrain.contains("rockOrganic"))
@@ -102,5 +132,6 @@ class GhaithStartupAndGeometryTest {
         assertTrue(terrain.contains("uniform vec3 uCarPositions[12]"))
         assertTrue(Shaders.CAR_FRAG.contains("float isGlass"))
         assertTrue(Shaders.POST_FRAG.contains("sampleSceneFXAA"))
+        assertTrue(Shaders.POST_FRAG.contains("edgeBlurAmt"))
     }
 }

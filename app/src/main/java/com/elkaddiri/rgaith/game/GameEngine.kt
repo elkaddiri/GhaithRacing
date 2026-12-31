@@ -61,7 +61,8 @@ data class HudSnapshot(
     val isOpenWorld: Boolean = false,
     val isOffTrack: Boolean = false,
     val offTrackDistM: Int = 0,
-    val returnArrowDeg: Float = 0f
+    val returnArrowDeg: Float = 0f,
+    val isBraking: Boolean = false
 )
 
 /**
@@ -204,7 +205,7 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
                 lateral = lat,
                 lap = if (startS < 0f) 0 else 1,
                 aiTargetLat = lat,
-                aiBaseSpeed = 40.5f + (idx % 4) * 2.2f + (if (arch == 5 || arch == 1) 1.5f else 0f)
+                aiBaseSpeed = 51.5f + (idx % 4) * 2.5f + (if (arch == 5 || arch == 1) 2.0f else 0f)
             )
             cars.add(car)
         }
@@ -280,7 +281,7 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
         player.s = 16f
         player.lateral = 0f
         player.lap = 1
-        player.speed = 28f
+        player.speed = 38f
         player.steerAngle = 0f
         player.lateralVel = 0f
         player.headingOffset = 0f
@@ -299,7 +300,7 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
             c.lateral = startL[i - 1]
             c.aiTargetLat = startL[i - 1]
             c.lap = if (startS[i - 1] < 0f) 0 else 1
-            c.speed = 28f
+            c.speed = 38f
             c.steerAngle = 0f
             c.headingOffset = 0f
             c.roll = 0f
@@ -342,14 +343,14 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
                 setTrackType(queuedTrack)
             }
         }
-        val dt = rawDt.coerceIn(0.001f, 0.05f)
+        val dt = rawDt.coerceIn(0.001f, 0.10f)
         time += dt
 
         when (state) {
             RaceState.TITLE -> {
-                // Slow cinematic demo cruise in title screen
+                // Smooth cinematic demo cruise in title screen
                 for (c in cars) {
-                    c.speed = 32f
+                    c.speed = 40f
                     advanceCarAlongTrack(c, c.speed * dt)
                     c.wheelSpin += c.speed * dt * 2.1f
                 }
@@ -456,17 +457,18 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
                 onWaterRumble?.invoke()
             }
 
-            // Powerful off-road Defender 110 top speed even across loose dunes & open plains
-            val maxSpeed = (if (isBoosting) 62f else 50.5f) *
-                (if (isWater) 0.90f else 1.0f) *
-                (if (offRoad) 0.94f else 1.0f)
-            val accel = if (isBoosting) 36f else 22f
+            // Powerful off-road Defender 110 top speed & punchy low-end torque across dunes & open plains
+            val maxSpeed = (if (isBoosting) 82f else 64f) *
+                (if (isWater) 0.93f else 1.0f) *
+                (if (offRoad) 0.96f else 1.0f)
+            val speedFrac = (player.speed / maxSpeed.coerceAtLeast(1f)).coerceIn(0f, 1f)
+            val accel = if (isBoosting) 58f else MathUtil.lerp(42f, 26f, speedFrac)
             if (effectiveBrake) {
-                player.speed = (player.speed - 36f * dt).coerceAtLeast(6f)
+                player.speed = (player.speed - 42f * dt).coerceAtLeast(8f)
             } else if (player.speed < maxSpeed) {
                 player.speed = (player.speed + accel * dt).coerceAtMost(maxSpeed)
             } else {
-                player.speed = MathUtil.lerp(player.speed, maxSpeed, dt * 3.0f)
+                player.speed = MathUtil.lerp(player.speed, maxSpeed, dt * 1.8f)
             }
 
             val curMph = (player.speed * 2.23694f).toInt().coerceAtLeast(0)
@@ -481,8 +483,8 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
             // Unconstrained 360° yaw steering (right steer decreases yaw -> turns toward -X screen-right)
             val targetSteer = MathUtil.clamp(effectiveSteer, -1f, 1f) * 0.44f
             player.steerAngle = MathUtil.lerp(player.steerAngle, targetSteer, dt * 9.0f)
-            val speedRatio = (player.speed / 60f).coerceIn(0f, 1f)
-            val maxYawRate = MathUtil.lerp(2.15f, 1.38f, speedRatio)
+            val speedRatio = (player.speed / 74f).coerceIn(0f, 1f)
+            val maxYawRate = MathUtil.lerp(2.35f, 1.50f, speedRatio)
             player.yaw -= MathUtil.clamp(effectiveSteer, -1f, 1f) * maxYawRate * dt
 
             // Satisfying off-road sand drift momentum
@@ -594,26 +596,27 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
         }
 
         val offSpeedFactor = when (track.type) {
-            TrackType.OFFROAD, TrackType.FOREST, TrackType.COASTAL -> 0.88f
-            else -> 0.80f
+            TrackType.OFFROAD, TrackType.FOREST, TrackType.COASTAL -> 0.92f
+            else -> 0.86f
         }
-        val maxSpeed = (if (isBoosting) 62f else 50.5f) *
-            (if (isWater) 0.90f else 1.0f) *
+        val maxSpeed = (if (isBoosting) 82f else 64f) *
+            (if (isWater) 0.93f else 1.0f) *
             (if (offRoad) offSpeedFactor else 1.0f)
 
-        val accel = if (isBoosting) 36f else 22f
+        val speedFrac = (player.speed / maxSpeed.coerceAtLeast(1f)).coerceIn(0f, 1f)
+        val accel = if (isBoosting) 58f else MathUtil.lerp(42f, 26f, speedFrac)
         if (effectiveBrake) {
-            player.speed = (player.speed - 34f * dt).coerceAtLeast(10f)
+            player.speed = (player.speed - 40f * dt).coerceAtLeast(10f)
         } else if (player.speed < maxSpeed) {
             player.speed = (player.speed + accel * dt).coerceAtMost(maxSpeed)
         } else {
-            player.speed = MathUtil.lerp(player.speed, maxSpeed, dt * 3.0f)
+            player.speed = MathUtil.lerp(player.speed, maxSpeed, dt * 1.8f)
         }
 
         val targetSteer = MathUtil.clamp(effectiveSteer, -1f, 1f) * 0.42f
         player.steerAngle = MathUtil.lerp(player.steerAngle, targetSteer, dt * 9.0f)
 
-        val latTargetVel = effectiveSteer * (14.5f + player.speed * 0.16f)
+        val latTargetVel = effectiveSteer * (16.0f + player.speed * 0.16f)
         player.lateralVel = MathUtil.lerp(player.lateralVel, latTargetVel, dt * 7.2f)
         player.lateral += player.lateralVel * dt
 
@@ -684,9 +687,10 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
         val playerProg = player.progress(track.totalLength)
         val aiProg = car.progress(track.totalLength)
         val gap = playerProg - aiProg // positive means player is ahead
-        val rubberBand = MathUtil.clamp(gap * 0.068f, -6.5f, 9.0f)
-        val targetSpeed = (car.aiBaseSpeed + rubberBand) * (if (car.inWater) 0.91f else 1f)
-        car.speed = MathUtil.lerp(car.speed, targetSpeed, dt * 2.1f)
+        val rubberBand = MathUtil.clamp(gap * 0.085f, -7.5f, 12.5f)
+        val targetSpeed = (car.aiBaseSpeed + rubberBand) * (if (car.inWater) 0.93f else 1f)
+        val launchRate = if (car.speed < 36f) 3.1f else 2.2f
+        car.speed = MathUtil.lerp(car.speed, targetSpeed, (dt * launchRate).coerceAtMost(1f))
 
         val latDiff = car.aiTargetLat - car.lateral
         val latStep = MathUtil.clamp(latDiff * 1.9f, -8.2f, 8.2f)
@@ -757,7 +761,8 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
                         freeVelZ += nz * overlap * 6f
                     } else {
                         val sA = track.sampleAtS(a.s)
-                        val pushA = (nx * sA.right.x + nz * sA.right.z) * overlap
+                        var pushA = (nx * sA.right.x + nz * sA.right.z) * overlap
+                        if (abs(pushA) < 0.08f) pushA = (if (a.lateral >= b.lateral) 0.14f else -0.14f)
                         val limA = sA.halfWidth + if (a.isPlayer) track.type.offTrackMargin else -1.4f
                         a.lateral = MathUtil.clamp(a.lateral + pushA, -limA, limA)
                     }
@@ -768,17 +773,18 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
                         freeVelZ -= nz * overlap * 6f
                     } else {
                         val sB = track.sampleAtS(b.s)
-                        val pushB = -(nx * sB.right.x + nz * sB.right.z) * overlap
+                        var pushB = -(nx * sB.right.x + nz * sB.right.z) * overlap
+                        if (abs(pushB) < 0.08f) pushB = (if (b.lateral >= a.lateral) 0.14f else -0.14f)
                         val limB = sB.halfWidth + if (b.isPlayer) track.type.offTrackMargin else -1.4f
                         b.lateral = MathUtil.clamp(b.lateral + pushB, -limB, limB)
                     }
                     if (a.isPlayer) {
-                        a.speed *= 0.96f
-                        onImpact?.invoke(0.9f)
+                        a.speed *= 0.992f
+                        onImpact?.invoke(0.8f)
                     }
                     if (b.isPlayer) {
-                        b.speed *= 0.96f
-                        onImpact?.invoke(0.9f)
+                        b.speed *= 0.992f
+                        onImpact?.invoke(0.8f)
                     }
                 }
             }
@@ -958,7 +964,8 @@ class GameEngine(@Volatile var track: DesertTrack = DesertTrack(TrackType.CANYON
             isOpenWorld = track.type.isOpenWorld,
             isOffTrack = isOffTrack,
             offTrackDistM = offTrackDistM,
-            returnArrowDeg = returnArrowDeg
+            returnArrowDeg = returnArrowDeg,
+            isBraking = (inputBrake || sensorBrake) && state == RaceState.RACING
         )
     }
 }

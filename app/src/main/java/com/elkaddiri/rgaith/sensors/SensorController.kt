@@ -32,7 +32,9 @@ data class SensorHudInfo(
     val compassDeg: Int = 0,
     val lux: Float = 300f,
     val daylightFactor: Float = 0.6f, // 0 = dusk/night, 1 = bright sunlit noon
-    val invertSteer: Boolean = false
+    val invertSteer: Boolean = false,
+    val brakeActive: Boolean = false,
+    val tiltBoostActive: Boolean = false
 )
 
 /**
@@ -96,6 +98,8 @@ class SensorController(context: Context) : SensorEventListener {
     @Volatile private var zeroRoll = 0f
     @Volatile private var zeroPitch = 0.75f // Comfortable upright/angled portrait phone holding angle
     @Volatile private var calibratedOnce = false
+    @Volatile private var hasOrientationSample = false
+    @Volatile private var tiltBoostActive = false
 
     @Volatile private var gyroSteerKick = 0f
     @Volatile private var filteredSteer = 0f
@@ -173,12 +177,18 @@ class SensorController(context: Context) : SensorEventListener {
     }
 
     fun calibrateZero() {
-        zeroRoll = rawRoll
-        zeroPitch = rawPitch
+        if (hasOrientationSample) {
+            zeroRoll = rawRoll
+            zeroPitch = rawPitch
+            calibratedOnce = true
+        } else {
+            calibratedOnce = false
+        }
         filteredSteer = 0f
         filteredPitch = 0f
         gyroSteerKick = 0f
-        calibratedOnce = true
+        tiltBoostActive = false
+        sensorBrake = false
         hapticTap(28)
     }
 
@@ -187,6 +197,7 @@ class SensorController(context: Context) : SensorEventListener {
             sensorSteer = 0f
             sensorBrake = false
             sensorBoost = false
+            tiltBoostActive = false
             ambientDaylight = MathUtil.lerp(ambientDaylight, 0.55f, dt * 1.5f)
             return
         }
@@ -210,19 +221,24 @@ class SensorController(context: Context) : SensorEventListener {
         filteredSteer = MathUtil.lerp(filteredSteer, target, (dt * 12f).coerceIn(0f, 1f))
         sensorSteer = filteredSteer
 
-        // Compute calibrated forward/backward pitch tilt
-        val deltaPitch = MathUtil.wrapAngle(rawPitch - zeroPitch)
-        val pitchNorm = MathUtil.clamp(deltaPitch / 0.38f, -1f, 1f)
-        filteredPitch = MathUtil.lerp(filteredPitch, pitchNorm, (dt * 8f).coerceIn(0f, 1f))
+        // Compute calibrated forward/backward pitch tilt only after a valid sensor orientation arrives
+        if (!hasOrientationSample) {
+            filteredPitch = 0f
+            sensorBrake = false
+            tiltBoostActive = false
+        } else {
+            val deltaPitch = MathUtil.wrapAngle(rawPitch - zeroPitch)
+            val pitchNorm = MathUtil.clamp(deltaPitch / 0.50f, -1f, 1f)
+            filteredPitch = MathUtil.lerp(filteredPitch, pitchNorm, (dt * 8f).coerceIn(0f, 1f))
 
-        // Tilt phone toward yourself (positive pitch delta) = Brake
-        // Tilt phone forward away (negative pitch delta < -0.58) = Nitro Boost!
-        sensorBrake = filteredPitch > 0.52f
+            // Require deliberate pull-back (> 0.78 ~22°) to brake so natural wrist tilt never slows the car!
+            sensorBrake = filteredPitch > 0.78f
+            tiltBoostActive = filteredPitch < -0.72f
+        }
 
         val nowMs = System.currentTimeMillis()
         val shakeActive = nowMs < shakeBoostUntilMs
-        val tiltBoost = filteredPitch < -0.62f
-        sensorBoost = shakeActive || proxNear || tiltBoost
+        sensorBoost = shakeActive || proxNear || tiltBoostActive
 
         // Smooth ambient light factor (0 = dusk/night, 1 = bright sunlit noon)
         ambientDaylight = MathUtil.lerp(ambientDaylight, daylightFactor, (dt * 1.4f).coerceIn(0f, 1f))
@@ -250,6 +266,7 @@ class SensorController(context: Context) : SensorEventListener {
                     rawRoll = kotlin.math.asin((-gx).coerceIn(-1f, 1f))
                     // Smooth monotonic 360° pitch angle (pulling phone flatter toward you increases rawPitch)
                     rawPitch = atan2(gz, gy)
+                    hasOrientationSample = true
 
                     if (!calibratedOnce) {
                         zeroRoll = 0f
@@ -287,6 +304,7 @@ class SensorController(context: Context) : SensorEventListener {
                     // Identical gimbal-lock-free gravity projection as rotation vector
                     rawRoll = kotlin.math.asin((-ax / mag).coerceIn(-1f, 1f))
                     rawPitch = atan2(az, ay)
+                    hasOrientationSample = true
                     if (!calibratedOnce) {
                         zeroRoll = 0f
                         zeroPitch = rawPitch
@@ -407,7 +425,9 @@ class SensorController(context: Context) : SensorEventListener {
             compassDeg = compassDeg,
             lux = luxValue,
             daylightFactor = ambientDaylight,
-            invertSteer = invertSteer
+            invertSteer = invertSteer,
+            brakeActive = enabled && sensorBrake,
+            tiltBoostActive = enabled && tiltBoostActive
         )
     }
 }

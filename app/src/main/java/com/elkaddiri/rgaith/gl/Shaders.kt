@@ -159,25 +159,15 @@ float sampleShadowPCF(sampler2D shadowMap, vec4 lightSpacePos, vec3 N, vec3 L) {
     if (proj.z > 1.0 || proj.x < 0.0 || proj.x > 1.0 || proj.y < 0.0 || proj.y > 1.0) {
         return 1.0;
     }
-    float bias = max(0.0018 * (1.0 - max(dot(N, L), 0.0)), 0.00050);
-    vec2 texel = (vec2(1.0) / vec2(textureSize(shadowMap, 0))) * 1.45;
-    const vec2 poisson[9] = vec2[9](
-        vec2( 0.0000,  0.0000),
-        vec2(-0.6959,  0.4571),
-        vec2(-0.2033,  0.6207),
-        vec2( 0.9623, -0.1949),
-        vec2( 0.4734, -0.4800),
-        vec2( 0.5194,  0.7670),
-        vec2( 0.1854, -0.8931),
-        vec2(-0.5074,  0.0644),
-        vec2(-0.3219, -0.9326)
-    );
-    float shadow = 0.0;
-    for (int i = 0; i < 9; i++) {
-        float d = texture(shadowMap, proj.xy + poisson[i] * texel).r;
-        shadow += (proj.z - bias > d) ? 0.0 : 1.0;
-    }
-    return shadow / 9.0;
+    float bias = max(0.0020 * (1.0 - max(dot(N, L), 0.0)), 0.00060);
+    vec2 texel = (vec2(1.0) / vec2(textureSize(shadowMap, 0))) * 1.25;
+    float cur = proj.z - bias;
+    float shadow = (cur > texture(shadowMap, proj.xy).r ? 0.0 : 1.0) +
+                   (cur > texture(shadowMap, proj.xy + vec2( texel.x,  texel.y * 0.6)).r ? 0.0 : 1.0) +
+                   (cur > texture(shadowMap, proj.xy + vec2(-texel.x, -texel.y * 0.6)).r ? 0.0 : 1.0) +
+                   (cur > texture(shadowMap, proj.xy + vec2(-texel.x * 0.6,  texel.y)).r ? 0.0 : 1.0) +
+                   (cur > texture(shadowMap, proj.xy + vec2( texel.x * 0.6, -texel.y)).r ? 0.0 : 1.0);
+    return shadow * 0.2;
 }
 """
 
@@ -442,6 +432,9 @@ vec3 perturbNormal(vec3 N, vec3 pos, vec2 uv, vec3 mapN, float strength) {
 vec3 sampleTriplanar(sampler2D tex, vec3 p, vec3 N, float scale) {
     vec3 w = pow(abs(N), vec3(4.0));
     w /= max(w.x + w.y + w.z, 0.0001);
+    if (w.y > 0.92) {
+        return texture(tex, p.xz * scale).rgb;
+    }
     return texture(tex, p.zy * scale).rgb * w.x +
            texture(tex, p.xz * scale).rgb * w.y +
            texture(tex, p.xy * scale).rgb * w.z;
@@ -450,6 +443,11 @@ vec3 sampleTriplanar(sampler2D tex, vec3 p, vec3 N, float scale) {
 vec3 sampleTriplanarNormal(sampler2D tex, vec3 p, vec3 N, float scale, float strength) {
     vec3 w = pow(abs(N), vec3(4.0));
     w /= max(w.x + w.y + w.z, 0.0001);
+    if (w.y > 0.92) {
+        vec3 tnY = texture(tex, p.xz * scale).xyz * 2.0 - 1.0;
+        tnY.xy *= strength;
+        return normalize(vec3(tnY.x, N.y, tnY.y));
+    }
     vec3 tnX = texture(tex, p.zy * scale).xyz * 2.0 - 1.0;
     vec3 tnY = texture(tex, p.xz * scale).xyz * 2.0 - 1.0;
     vec3 tnZ = texture(tex, p.xy * scale).xyz * 2.0 - 1.0;
@@ -481,58 +479,87 @@ void main() {
 
     if (isProp) {
         // Photorealistic botanical foliage variation & bark texture noise
-        float micro = 0.84 + 0.32 * detailNoise(vWorldPos.xz * 3.4 + vWorldPos.y * 2.6);
+        float micro = (dist < 140.0) ? (0.84 + 0.32 * detailNoise(vWorldPos.xz * 3.4 + vWorldPos.y * 2.6)) : 1.0;
         float branchAO = 0.88 + 0.16 * detailNoise(vWorldPos.xz * 0.9 - vWorldPos.y * 1.1);
         albedo = toLinear(vColor.rgb) * micro * branchAO;
         N = baseN;
         roughness = 0.84;
         metallic = 0.0;
     } else {
-        vec2 roadUv = vUv * vec2(1.0, 0.42);
-        vec2 detUv = vWorldPos.xz * 0.12;
+        // Faster longitudinal UV tiling gives razor-crisp close-range road speed cues
+        vec2 roadUv = vUv * vec2(1.0, 0.92);
+        vec2 detUv = vWorldPos.xz * 0.14;
+        vec3 Q1 = dFdx(vWorldPos);
+        vec3 Q2 = dFdy(vWorldPos);
+        vec2 st1 = dFdx(roadUv);
+        vec2 st2 = dFdy(roadUv);
 
         // Multi-scale macro + close-up micro variation breaks up any tiling
         float macroVar = detailNoise(vWorldPos.xz * 0.065) * 0.62 + detailNoise(vWorldPos.xz * 0.24) * 0.38;
-        float nearFade = 1.0 - smoothstep(10.0, 42.0, dist);
-        float microGrain = mix(1.0, 0.86 + 0.28 * detailNoise(vWorldPos.xz * 6.8), nearFade);
+        float microGrain = (dist < 42.0)
+            ? mix(1.0, 0.86 + 0.28 * detailNoise(vWorldPos.xz * 6.8), 1.0 - smoothstep(10.0, 42.0, dist))
+            : 1.0;
 
-        // Layer 1: Road surface (gravel, aggregate & twin tire ruts)
-        vec3 roadTex = texture(uRoadAlbedo, roadUv).rgb;
-        vec3 roadNrm = texture(uRoadNormal, roadUv).rgb;
-        float roadRgh = texture(uRoadRough, roadUv).r;
-        float rutL = smoothstep(0.11, 0.02, abs(vUv.x - 0.34));
-        float rutR = smoothstep(0.11, 0.02, abs(vUv.x - 0.66));
-        float trackWear = max(rutL, rutR) * (1.0 - rockMask);
-        vec3 roadAlb = toLinear(roadTex) * toLinear(vColor.rgb) * (1.36 * (0.86 + 0.28 * macroVar)) * mix(1.0, 0.82, trackWear * 0.50);
-        vec3 Nroad = perturbNormal(baseN, vWorldPos, roadUv, roadNrm, 2.05);
-
-        // Layer 2: Organic Open-World Ground Detail (Grass turf vs Wind-Rippled Sand)
-        vec4 detSample = texture(uDetailAlbedo, detUv);
-        vec3 detNrm = texture(uDetailNormal, detUv).rgb;
-        vec3 Ndet = perturbNormal(baseN, vWorldPos, detUv, detNrm, 1.55);
-
-        // Sand ripple relief & sunlit Sahara grain highlight
-        float rippleMod = 0.82 + 0.36 * detSample.a;
-        vec3 sandAlb = mix(toLinear(uRockTintLow), toLinear(uRockTintHigh), 0.55) * rippleMod * (0.88 + 0.24 * macroVar);
-
-        // Natural lush / dry grass mosaic blended gently with terrain edge tint
-        vec3 turfTint = mix(detSample.rgb, uLedgeDustColor * (0.85 + 0.35 * detSample.g), 0.42);
-        vec3 grassAlb = toLinear(turfTint) * (0.84 + 0.32 * macroVar);
-
-        // Slope & noise mask for open flat plains vs vertical cliffs
         float roadOrganic = smoothstep(0.05, 0.42, rockMask + (macroVar - 0.5) * 0.16);
         float flatness = smoothstep(0.62, 0.90, baseN.y);
         float openFlatMask = flatness * smoothstep(0.05, 0.55, rockMask);
-
-        vec3 openAlb = mix(sandAlb, grassAlb, clamp(uGrassAmount * (0.72 + 0.38 * macroVar), 0.0, 1.0));
         float openMix = clamp(max(uGrassAmount, uSandRipple) * openFlatMask, 0.0, 0.94);
 
+        // Layer 1: Road surface (gravel, aggregate & twin tire ruts)
+        vec3 roadAlb = vec3(0.0);
+        vec3 Nroad = baseN;
+        float roadRgh = 0.86;
+        float trackWear = 0.0;
+        if (roadOrganic < 0.985) {
+            vec3 roadTex = texture(uRoadAlbedo, roadUv).rgb;
+            vec3 roadNrm = texture(uRoadNormal, roadUv).rgb;
+            roadRgh = texture(uRoadRough, roadUv).r;
+            float rutL = smoothstep(0.11, 0.02, abs(vUv.x - 0.34));
+            float rutR = smoothstep(0.11, 0.02, abs(vUv.x - 0.66));
+            trackWear = max(rutL, rutR) * (1.0 - rockMask);
+            roadAlb = toLinear(roadTex) * toLinear(vColor.rgb) * (1.36 * (0.86 + 0.28 * macroVar)) * mix(1.0, 0.82, trackWear * 0.50);
+            float det = st1.x * st2.y - st1.y * st2.x;
+            vec3 rawT = (abs(det) < 1e-6) ? vec3(1.0, 0.0, 0.0) : (det >= 0.0 ? (Q1 * st2.y - Q2 * st1.y) : (Q2 * st1.y - Q1 * st2.y));
+            vec3 projT = rawT - baseN * dot(baseN, rawT);
+            if (dot(projT, projT) < 1e-8) {
+                vec3 fallback = (abs(baseN.y) < 0.99) ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+                projT = cross(fallback, baseN);
+            }
+            vec3 T = normalize(projT);
+            vec3 B = cross(baseN, T);
+            vec3 tbnN = roadNrm * 2.0 - 1.0;
+            tbnN.xy *= 2.05;
+            Nroad = normalize(T * tbnN.x + B * tbnN.y + baseN * max(tbnN.z, 0.12));
+        }
+
+        // Layer 2: Organic Open-World Ground Detail (Grass turf vs Wind-Rippled Sand)
+        vec3 openAlb = vec3(0.0);
+        vec3 Ndet = baseN;
+        if (openMix > 0.015) {
+            vec4 detSample = texture(uDetailAlbedo, detUv);
+            vec3 detNrm = texture(uDetailNormal, detUv).rgb * 2.0 - 1.0;
+            detNrm.xy *= 1.55;
+            vec3 detT = normalize(vec3(1.0, 0.0, 0.0) - baseN * baseN.x);
+            vec3 detB = cross(baseN, detT);
+            Ndet = normalize(detT * detNrm.x + detB * detNrm.y + baseN * max(detNrm.z, 0.12));
+
+            float rippleMod = 0.82 + 0.36 * detSample.a;
+            vec3 sandAlb = mix(toLinear(uRockTintLow), toLinear(uRockTintHigh), 0.55) * rippleMod * (0.88 + 0.24 * macroVar);
+            vec3 turfTint = mix(detSample.rgb, uLedgeDustColor * (0.85 + 0.35 * detSample.g), 0.42);
+            vec3 grassAlb = toLinear(turfTint) * (0.84 + 0.32 * macroVar);
+            openAlb = mix(sandAlb, grassAlb, clamp(uGrassAmount * (0.72 + 0.38 * macroVar), 0.0, 1.0));
+        }
+
         // Layer 3: Triplanar Stratified Geological Cliff Rock (zero vertical stretching!)
-        vec3 rockTriAlb = sampleTriplanar(uRockAlbedo, vWorldPos, baseN, 0.052);
-        float rockLum = dot(rockTriAlb, vec3(0.30, 0.59, 0.11));
-        vec3 biomeRock = mix(uRockTintLow, uRockTintHigh, clamp(rockLum * 1.28, 0.0, 1.0));
-        vec3 rockAlb = toLinear(biomeRock) * (0.60 + 0.78 * rockLum) * (0.88 + 0.24 * macroVar);
-        vec3 Nrock = sampleTriplanarNormal(uRockNormal, vWorldPos, baseN, 0.052, 1.35);
+        vec3 rockAlb = vec3(0.0);
+        vec3 Nrock = baseN;
+        if (roadOrganic > 0.015 && openMix < 0.985) {
+            vec3 rockTriAlb = sampleTriplanar(uRockAlbedo, vWorldPos, baseN, 0.052);
+            float rockLum = dot(rockTriAlb, vec3(0.30, 0.59, 0.11));
+            vec3 biomeRock = mix(uRockTintLow, uRockTintHigh, clamp(rockLum * 1.28, 0.0, 1.0));
+            rockAlb = toLinear(biomeRock) * (0.60 + 0.78 * rockLum) * (0.88 + 0.24 * macroVar);
+            Nrock = sampleTriplanarNormal(uRockNormal, vWorldPos, baseN, 0.052, 1.35);
+        }
 
         // Blend Road -> Cliff -> Open Grass/Sand seamlessly
         vec3 terrainAlb = mix(roadAlb, rockAlb, roadOrganic);
@@ -570,11 +597,11 @@ void main() {
         roughness = mix(roughness, 0.16, wetMask);
     }
 
-    float shadow = sampleShadowPCF(uShadowMap, vLightSpacePos, baseN, L);
+    float shadow = (dist < 42.0) ? sampleShadowPCF(uShadowMap, vLightSpacePos, baseN, L) : 1.0;
 
     // Real-time soft ground contact shadow AO beneath all 12 vehicles (anchors every car solidly!)
     float contactAO = 1.0;
-    if (!isProp) {
+    if (!isProp && dist < 130.0 && rockMask < 0.85) {
         for (int ci = 0; ci < 12; ci++) {
             vec3 d = vWorldPos - uCarPositions[ci];
             if (abs(d.y) < 1.35) {
@@ -1145,29 +1172,39 @@ vec3 sampleSceneFXAA(vec2 uv) {
 
 vec3 sampleBloom(vec2 uv) {
     vec3 sum = vec3(0.0);
-    const vec2 offsets[12] = vec2[12](
-        vec2( 1.5,  0.0), vec2(-1.5,  0.0), vec2( 0.0,  1.5), vec2( 0.0, -1.5),
-        vec2( 2.5,  2.5), vec2(-2.5,  2.5), vec2( 2.5, -2.5), vec2(-2.5, -2.5),
-        vec2( 5.0,  1.5), vec2(-5.0, -1.5), vec2(-1.5,  5.0), vec2( 1.5, -5.0)
+    const vec2 offsets[8] = vec2[8](
+        vec2( 1.8,  0.0), vec2(-1.8,  0.0), vec2( 0.0,  1.8), vec2( 0.0, -1.8),
+        vec2( 3.2,  3.2), vec2(-3.2,  3.2), vec2( 3.2, -3.2), vec2(-3.2, -3.2)
     );
-    for (int i = 0; i < 12; i++) {
+    for (int i = 0; i < 8; i++) {
         vec3 s = texture(uSceneTex, uv + offsets[i] * uTexelSize * 1.45).rgb;
         float lum = dot(s, vec3(0.2126, 0.7152, 0.0722));
         float weight = smoothstep(1.48, 3.25, lum);
         sum += s * weight;
     }
-    return sum / 12.0;
+    return sum * 0.125;
 }
 
 void main() {
-    // Anti-aliased scene sample via luma-guided FXAA
+    // Anti-aliased scene sample via luma-guided FXAA (run once, never 3x!)
     vec2 centered = vUv - vec2(0.5);
     float rDist = length(centered);
-    float ca = uBoostAmt * rDist * 0.0036;
     vec3 col = sampleSceneFXAA(vUv);
+
+    float ca = uBoostAmt * rDist * 0.0036;
     if (ca > 0.0002) {
-        col.r = sampleSceneFXAA(vUv + centered * ca).r;
-        col.b = sampleSceneFXAA(vUv - centered * ca).b;
+        col.r = mix(col.r, texture(uSceneTex, vUv + centered * ca).r, 0.85);
+        col.b = mix(col.b, texture(uSceneTex, vUv - centered * ca).b, 0.85);
+    }
+
+    // High-speed peripheral radial motion blur while keeping center road & vehicle razor crisp
+    float edgeBlurAmt = smoothstep(0.32, 0.80, rDist) * clamp(max(uSpeedNorm - 0.52, 0.0) * 0.42 + uBoostAmt * 0.35, 0.0, 0.38);
+    if (edgeBlurAmt > 0.01) {
+        vec3 streak = (
+            texture(uSceneTex, vUv - centered * (edgeBlurAmt * 0.045)).rgb +
+            texture(uSceneTex, vUv - centered * (edgeBlurAmt * 0.090)).rgb
+        ) * 0.5;
+        col = mix(col, streak, edgeBlurAmt * 0.75);
     }
 
     // Crisp unsharp-mask micro-clarity filter (0.22 preserves FXAA smooth silhouettes)
@@ -1179,7 +1216,7 @@ void main() {
     ) * 0.25;
     col = max(col + (col - blur4) * 0.22, vec3(0.0));
 
-    // Smooth 12-tap HDR bloom
+    // Smooth 8-tap HDR bloom
     vec3 bloom = sampleBloom(vUv);
     col += bloom * (0.14 + 0.12 * uBoostAmt);
 
@@ -1192,7 +1229,7 @@ void main() {
     col = clamp(mix(vec3(luma), col, 1.16), 0.0, 1.0);
 
     // Subtle optical vignette
-    float vig = 1.0 - smoothstep(0.58, 1.24, rDist * (1.0 + uSpeedNorm * 0.08));
+    float vig = 1.0 - smoothstep(0.58, 1.24, rDist * (1.0 + uSpeedNorm * 0.09));
     col *= mix(0.88, 1.0, vig);
 
     // Linear-to-sRGB gamma correction
