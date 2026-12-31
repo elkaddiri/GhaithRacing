@@ -7,6 +7,7 @@ import com.elkaddiri.rgaith.game.TrackType
 import com.elkaddiri.rgaith.gl.MeshBuilder
 import com.elkaddiri.rgaith.gl.Shaders
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -70,6 +71,7 @@ class GhaithStartupAndGeometryTest {
         val engine = GameEngine()
         assertEquals(RaceState.TITLE, engine.state)
         assertEquals(12, engine.cars.size)
+        assertFalse("Player Defender 110 flag should be removed", engine.player.hasFlag)
         // Step TITLE screen frames (first launch!)
         repeat(30) {
             engine.step(0.016f)

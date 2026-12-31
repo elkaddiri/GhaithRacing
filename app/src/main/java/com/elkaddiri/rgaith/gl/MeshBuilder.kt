@@ -1311,7 +1311,7 @@ object MeshBuilder {
      *  - Off-center rear spare tire on swing-away carrier (leaving screen-left clear for license plate 2234-A-9!)
      *  - Heavy-duty expedition roof rack with twin red jerry cans, desert sand ladders, cargo box & side ladder
      *  - Front winch bull-bar bumper, classic heritage grille, round halogen headlamps & A-pillar air snorkel
-     *  - Rear live axle/differential, twin rugged exhaust pipes & rear-left flagpole for tattered red flag
+     *  - Rear live axle/differential & twin rugged exhaust pipes
      */
     fun buildPlayerCarBody(): GpuMesh = uploadInterleaved(buildPlayerCarFloats(), 10, listOf(3, 3, 4))
 
@@ -1551,10 +1551,6 @@ object MeshBuilder {
             pushTube(out, Vec3(ex, 0.40f, -2.06f), Vec3(ex, 0.36f, -2.50f), 0.075f, 0.075f, 10, steel[0], steel[1], steel[2], steel[3])
             pushCylinder(out, ex, 0.36f, -2.50f, 0.052f, 0.05f, 8, 'z', 0.03f, 0.03f, 0.03f, 0.48f)
         }
-
-        // --- 8. Tall Flagpole mounted on rear-left (+X) expedition roof rack corner ---
-        pushTube(out, Vec3(0.88f, 2.22f, -2.20f), Vec3(0.90f, 3.05f, -2.24f), 0.030f, 0.024f, 6, 0.34f, 0.26f, 0.20f, 0.48f)
-        pushTube(out, Vec3(0.90f, 3.05f, -2.24f), Vec3(0.92f, 3.72f, -2.32f), 0.024f, 0.018f, 6, 0.34f, 0.26f, 0.20f, 0.48f)
 
         return out.toArray()
     }
