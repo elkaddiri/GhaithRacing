@@ -64,6 +64,12 @@ class ShaderProgram(vertexSrc: String, fragmentSrc: String, private val name: St
         if (l >= 0) GLES30.glUniform3f(l, x, y, z)
     }
 
+    fun setVec3Array(name: String, count: Int, data: FloatArray) {
+        var l = loc(name)
+        if (l < 0) l = loc("$name[0]")
+        if (l >= 0) GLES30.glUniform3fv(l, count, data, 0)
+    }
+
     fun setFloat(name: String, v: Float) {
         val l = loc(name)
         if (l >= 0) GLES30.glUniform1f(l, v)
@@ -153,14 +159,23 @@ float sampleShadowPCF(sampler2D shadowMap, vec4 lightSpacePos, vec3 N, vec3 L) {
     if (proj.z > 1.0 || proj.x < 0.0 || proj.x > 1.0 || proj.y < 0.0 || proj.y > 1.0) {
         return 1.0;
     }
-    float bias = max(0.0024 * (1.0 - max(dot(N, L), 0.0)), 0.00065);
-    vec2 texel = vec2(1.0) / vec2(textureSize(shadowMap, 0));
+    float bias = max(0.0018 * (1.0 - max(dot(N, L), 0.0)), 0.00050);
+    vec2 texel = (vec2(1.0) / vec2(textureSize(shadowMap, 0))) * 1.45;
+    vec2 poisson[9] = vec2[](
+        vec2( 0.0000,  0.0000),
+        vec2(-0.6959,  0.4571),
+        vec2(-0.2033,  0.6207),
+        vec2( 0.9623, -0.1949),
+        vec2( 0.4734, -0.4800),
+        vec2( 0.5194,  0.7670),
+        vec2( 0.1854, -0.8931),
+        vec2(-0.5074,  0.0644),
+        vec2(-0.3219, -0.9326)
+    );
     float shadow = 0.0;
-    for (int y = -1; y <= 1; y++) {
-        for (int x = -1; x <= 1; x++) {
-            float d = texture(shadowMap, proj.xy + vec2(float(x), float(y)) * texel * 0.95).r;
-            shadow += (proj.z - bias > d) ? 0.0 : 1.0;
-        }
+    for (int i = 0; i < 9; i++) {
+        float d = texture(shadowMap, proj.xy + poisson[i] * texel).r;
+        shadow += (proj.z - bias > d) ? 0.0 : 1.0;
     }
     return shadow / 9.0;
 }
@@ -186,7 +201,7 @@ void main() {
 """
 
     /**
-     * 1. Physically Inspired Rayleigh + Mie Desert Sunset Sky Dome
+     * 1. Photorealistic Rayleigh Sky Dome with Domain-Warped Cumulus, Cirrus & Far Mountain Horizon
      */
     const val SKY_VERT = """#version 300 es
 precision highp float;
@@ -228,42 +243,72 @@ float noise(vec2 p) {
     );
 }
 
+float fbm4(vec2 p) {
+    float sum = 0.0;
+    float amp = 0.52;
+    for (int i = 0; i < 4; i++) {
+        sum += noise(p) * amp;
+        p = p * 2.18 + vec2(13.7, -9.2);
+        amp *= 0.48;
+    }
+    return sum;
+}
+
 void main() {
     vec3 dir = normalize(vDir);
     vec3 sunDir = normalize(uSunDir);
     float elev = clamp(dir.y, 0.0, 1.0);
 
-    // Crisp Rayleigh clear-day atmospheric gradient
+    // Clear-sky Rayleigh atmosphere
     vec3 horizon = uSkyHorizon;
     vec3 midSky  = uSkyMid;
     vec3 zenith  = uSkyZenith;
 
-    vec3 col = mix(horizon, midSky, smoothstep(0.0, 0.24, elev));
-    col = mix(col, zenith, smoothstep(0.18, 0.80, elev));
+    vec3 col = mix(horizon, midSky, smoothstep(0.0, 0.25, elev));
+    col = mix(col, zenith, smoothstep(0.18, 0.82, elev));
 
-    // Clean, realistic sunlit cumulus clouds with soft blue-grey undersides
-    if (elev > 0.05) {
-        vec2 cuv = dir.xz / (elev + 0.20) * 1.35 + vec2(uTime * 0.006, -uTime * 0.004);
-        float c = noise(cuv) * 0.56 + noise(cuv * 2.4 + 4.1) * 0.29 + noise(cuv * 5.4 - 1.7) * 0.15;
-        float cloudMask = smoothstep(0.55, 0.80, c) * smoothstep(0.05, 0.20, elev) * (1.0 - smoothstep(0.62, 0.96, elev));
-        float sunEdge = noise(cuv + sunDir.xz * 0.09);
-        float lit = clamp(0.58 + (c - sunEdge) * 2.2, 0.22, 1.0);
-        vec3 cloudShade = mix(midSky * 0.78 + vec3(0.18), horizon * 0.96, 0.35);
-        vec3 cloudTop = vec3(1.12, 1.10, 1.06);
-        vec3 cloudCol = mix(cloudShade, cloudTop, lit);
-        col = mix(col, cloudCol, cloudMask * 0.72);
+    // High-altitude wispy cirrus streaks
+    if (elev > 0.07) {
+        vec2 ciUv = dir.xz / (elev + 0.30) * 1.9 + vec2(uTime * 0.003, 0.002 * uTime);
+        float cirrus = fbm4(ciUv * vec2(1.0, 2.8));
+        float ciMask = smoothstep(0.58, 0.84, cirrus) * smoothstep(0.07, 0.28, elev) * (1.0 - smoothstep(0.65, 0.96, elev));
+        col = mix(col, vec3(1.05, 1.04, 1.02), ciMask * 0.26);
     }
 
-    // Tight crisp Mie scattering sun corona + clean solar disc (zero hazy washout)
-    float mu = max(dot(dir, sunDir), 0.0);
-    float mieBroad = pow(mu, 18.0) * 0.22;
-    float mieTight = pow(mu, 96.0) * 0.65;
-    float disc = smoothstep(0.9968, 0.9988, mu) * 3.4;
-    col += horizon * mieBroad + vec3(1.25, 1.16, 0.95) * mieTight + vec3(2.8, 2.7, 2.4) * disc;
+    // Domain-warped volumetric-feel sunlit cumulus clouds with silver lining & cool undersides
+    if (elev > 0.04) {
+        vec2 cuv = dir.xz / (elev + 0.19) * 1.15 + vec2(uTime * 0.0055, -uTime * 0.0038);
+        vec2 warp = vec2(fbm4(cuv * 0.85), fbm4(cuv * 0.85 + vec2(5.2, 1.3)));
+        float c = fbm4(cuv + warp * 0.36);
+        float cloudMask = smoothstep(0.50, 0.78, c) * smoothstep(0.04, 0.18, elev) * (1.0 - smoothstep(0.58, 0.94, elev));
+        float sunEdge = fbm4(cuv + warp * 0.36 + sunDir.xz * 0.085);
+        float lit = clamp(0.54 + (c - sunEdge) * 2.6, 0.18, 1.0);
+        float silverLining = pow(max(dot(dir, sunDir), 0.0), 8.0) * (1.0 - c) * 1.4;
+        vec3 cloudShade = mix(midSky * 0.68 + vec3(0.20, 0.23, 0.28), horizon * 0.92, 0.28);
+        vec3 cloudTop = vec3(1.16, 1.14, 1.10) + horizon * (0.18 + silverLining);
+        vec3 cloudCol = mix(cloudShade, cloudTop, lit);
+        col = mix(col, cloudCol, cloudMask * 0.82);
+    }
 
-    // Very subtle atmospheric horizon band (keeps distant mountains crisp!)
-    float dustBand = exp(-elev * 18.0);
-    col = mix(col, horizon * 0.98, dustBand * (0.12 + 0.10 * uFogBoost));
+    // Crisp sun glow + solar disc
+    float mu = max(dot(dir, sunDir), 0.0);
+    float mieBroad = pow(mu, 18.0) * 0.20;
+    float mieTight = pow(mu, 96.0) * 0.62;
+    float disc = smoothstep(0.9970, 0.9989, mu) * 3.6;
+    col += horizon * mieBroad + vec3(1.22, 1.14, 0.96) * mieTight + vec3(2.9, 2.8, 2.5) * disc;
+
+    // Distant horizon mountain ridge silhouette band for realistic open-world depth!
+    float az = atan(dir.z, dir.x);
+    float ridgeH = 0.012 + 0.022 * fbm4(vec2(az * 3.6 + 1.4, 2.7)) + 0.010 * sin(az * 9.0);
+    if (dir.y > -0.04 && dir.y < ridgeH) {
+        float ridgeAlpha = smoothstep(-0.02, 0.005, dir.y) * (1.0 - smoothstep(ridgeH - 0.006, ridgeH, dir.y));
+        vec3 farRange = mix(midSky * 0.56 + horizon * 0.34, horizon * 0.92, smoothstep(0.0, ridgeH, dir.y));
+        col = mix(col, farRange, ridgeAlpha * 0.72);
+    }
+
+    // Delicate atmospheric horizon veil
+    float dustBand = exp(-elev * 22.0);
+    col = mix(col, horizon, dustBand * (0.10 + 0.08 * uFogBoost));
 
     fragColor = vec4(col, 1.0);
 }
@@ -316,6 +361,8 @@ uniform sampler2D uRoadRough;
 uniform sampler2D uRockAlbedo;
 uniform sampler2D uRockNormal;
 uniform sampler2D uShadowMap;
+uniform sampler2D uDetailAlbedo;
+uniform sampler2D uDetailNormal;
 
 uniform vec3 uCamPos;
 uniform vec3 uSunDir;
@@ -328,6 +375,9 @@ uniform vec3 uRockTintLow;
 uniform vec3 uRockTintHigh;
 uniform vec3 uLedgeDustColor;
 uniform float uSnowCap;
+uniform float uGrassAmount;
+uniform float uSandRipple;
+uniform vec3 uCarPositions[12];
 uniform float uTime;
 uniform float uWaterY;
 uniform float uFogDensity;
@@ -388,12 +438,36 @@ vec3 perturbNormal(vec3 N, vec3 pos, vec2 uv, vec3 mapN, float strength) {
     return normalize(T * tbnN.x + B * tbnN.y + N * max(tbnN.z, 0.12));
 }
 
+// World-space triplanar sampling eliminates UV stretching on vertical canyon walls and mountains!
+vec3 sampleTriplanar(sampler2D tex, vec3 p, vec3 N, float scale) {
+    vec3 w = pow(abs(N), vec3(4.0));
+    w /= max(w.x + w.y + w.z, 0.0001);
+    return texture(tex, p.zy * scale).rgb * w.x +
+           texture(tex, p.xz * scale).rgb * w.y +
+           texture(tex, p.xy * scale).rgb * w.z;
+}
+
+vec3 sampleTriplanarNormal(sampler2D tex, vec3 p, vec3 N, float scale, float strength) {
+    vec3 w = pow(abs(N), vec3(4.0));
+    w /= max(w.x + w.y + w.z, 0.0001);
+    vec3 tnX = texture(tex, p.zy * scale).xyz * 2.0 - 1.0;
+    vec3 tnY = texture(tex, p.xz * scale).xyz * 2.0 - 1.0;
+    vec3 tnZ = texture(tex, p.xy * scale).xyz * 2.0 - 1.0;
+    tnX.xy *= strength; tnY.xy *= strength; tnZ.xy *= strength;
+    vec3 nx = vec3(N.x, tnX.y, tnX.x);
+    vec3 ny = vec3(tnY.x, N.y, tnY.y);
+    vec3 nz = vec3(tnZ.x, tnZ.y, N.z);
+    return normalize(nx * w.x + ny * w.y + nz * w.z);
+}
+
 void main() {
     vec3 baseN = normalize(vWorldNormal);
     vec3 V = normalize(uCamPos - vWorldPos);
     vec3 L = normalize(uSunDir);
 
-    // vColor.a encodes material: 0.0 = road, 1.0 = cliff/rock, -1.0 = raw painted prop (wood/metal/trees)
+    // vColor.a encodes material:
+    //  < -0.5  : natural botanical foliage / bark / rally arch / timber props
+    //  0.0..1.0: terrain road-to-rock blend factor
     bool isProp = (vColor.a < -0.5);
     float rockMask = clamp(vColor.a, 0.0, 1.0);
 
@@ -401,63 +475,94 @@ void main() {
     vec3 N;
     float roughness;
     float metallic = 0.0;
+    float snowMask = 0.0;
+
+    float dist = length(vWorldPos - uCamPos);
 
     if (isProp) {
-        // Natural matte botanical foliage, bark & timber (no plastic metallic sheen!)
-        float leafMicro = 0.88 + 0.24 * detailNoise(vWorldPos.xz * 2.8 + vWorldPos.y * 1.9);
-        albedo = toLinear(vColor.rgb) * leafMicro;
+        // Photorealistic botanical foliage variation & bark texture noise
+        float micro = 0.84 + 0.32 * detailNoise(vWorldPos.xz * 3.4 + vWorldPos.y * 2.6);
+        float branchAO = 0.88 + 0.16 * detailNoise(vWorldPos.xz * 0.9 - vWorldPos.y * 1.1);
+        albedo = toLinear(vColor.rgb) * micro * branchAO;
         N = baseN;
-        roughness = 0.86;
+        roughness = 0.84;
         metallic = 0.0;
     } else {
-        vec2 roadUv = vUv * vec2(1.25, 0.44);
-        vec2 rockUv = vec2((vWorldPos.x * 0.72 + vWorldPos.z * 0.68), vWorldPos.y * 1.15) * 0.068;
+        vec2 roadUv = vUv * vec2(1.0, 0.42);
+        vec2 detUv = vWorldPos.xz * 0.12;
 
-        // Neutral high-contrast surface grain multiplied by true biome vertex colors
+        // Multi-scale macro + close-up micro variation breaks up any tiling
+        float macroVar = detailNoise(vWorldPos.xz * 0.065) * 0.62 + detailNoise(vWorldPos.xz * 0.24) * 0.38;
+        float nearFade = 1.0 - smoothstep(10.0, 42.0, dist);
+        float microGrain = mix(1.0, 0.86 + 0.28 * detailNoise(vWorldPos.xz * 6.8), nearFade);
+
+        // Layer 1: Road surface (gravel, aggregate & twin tire ruts)
         vec3 roadTex = texture(uRoadAlbedo, roadUv).rgb;
-        vec3 roadAlb = toLinear(roadTex);
         vec3 roadNrm = texture(uRoadNormal, roadUv).rgb;
         float roadRgh = texture(uRoadRough, roadUv).r;
-
-        // Subtle macro world-space breakup prevents flat/repetitive ground look
-        float macroVar = detailNoise(vWorldPos.xz * 0.075) * 0.65 + detailNoise(vWorldPos.xz * 0.26) * 0.35;
-        float macroTint = 0.86 + 0.28 * macroVar;
-
-        // Crisp worn tire track lines along road surface (vUv.x in 0..1)
         float rutL = smoothstep(0.11, 0.02, abs(vUv.x - 0.34));
         float rutR = smoothstep(0.11, 0.02, abs(vUv.x - 0.66));
         float trackWear = max(rutL, rutR) * (1.0 - rockMask);
-        vec3 roadBase = roadAlb * toLinear(vColor.rgb) * (1.42 * macroTint) * mix(1.0, 0.80, trackWear * 0.55);
+        vec3 roadAlb = toLinear(roadTex) * toLinear(vColor.rgb) * (1.36 * (0.86 + 0.28 * macroVar)) * mix(1.0, 0.82, trackWear * 0.50);
+        vec3 Nroad = perturbNormal(baseN, vWorldPos, roadUv, roadNrm, 2.05);
 
-        // Stratified rock texture preserving real geological bands & dark crevices
-        vec3 rockTexAlb = texture(uRockAlbedo, rockUv).rgb;
-        float rockLum = dot(rockTexAlb, vec3(0.30, 0.59, 0.11));
-        vec3 biomeRock = mix(uRockTintLow, uRockTintHigh, clamp(rockLum * 1.35, 0.0, 1.0));
-        vec3 rockAlb = toLinear(biomeRock) * (0.64 + 0.72 * rockLum) * (0.88 + 0.24 * macroVar);
-        vec3 rockNrm = texture(uRockNormal, rockUv).rgb;
+        // Layer 2: Organic Open-World Ground Detail (Grass turf vs Wind-Rippled Sand)
+        vec4 detSample = texture(uDetailAlbedo, detUv);
+        vec3 detNrm = texture(uDetailNormal, detUv).rgb;
+        vec3 Ndet = perturbNormal(baseN, vWorldPos, detUv, detNrm, 1.55);
 
-        vec3 Nroad = perturbNormal(baseN, vWorldPos, roadUv, roadNrm, 1.75);
-        vec3 Nrock = perturbNormal(baseN, vWorldPos, rockUv, rockNrm, 2.75);
+        // Sand ripple relief & sunlit Sahara grain highlight
+        float rippleMod = 0.82 + 0.36 * detSample.a;
+        vec3 sandAlb = mix(toLinear(uRockTintLow), toLinear(uRockTintHigh), 0.55) * rippleMod * (0.88 + 0.24 * macroVar);
 
-        albedo = mix(roadBase, rockAlb, rockMask);
-        N = normalize(mix(Nroad, Nrock, rockMask));
-        roughness = mix(clamp(roadRgh - trackWear * 0.12, 0.42, 0.96), 0.90, rockMask);
+        // Natural lush / dry grass mosaic blended gently with terrain edge tint
+        vec3 turfTint = mix(detSample.rgb, uLedgeDustColor * (0.85 + 0.35 * detSample.g), 0.42);
+        vec3 grassAlb = toLinear(turfTint) * (0.84 + 0.32 * macroVar);
 
-        // Natural moss/sand/grass settling on upward-facing ledges (noise-broken, never flat chalk!)
-        float ledgeDust = smoothstep(0.60, 0.92, baseN.y) * rockMask * (0.45 + 0.55 * macroVar);
-        albedo = mix(albedo, toLinear(uLedgeDustColor) * (0.84 + 0.30 * macroVar), ledgeDust * 0.32);
+        // Slope & noise mask for open flat plains vs vertical cliffs
+        float roadOrganic = smoothstep(0.05, 0.42, rockMask + (macroVar - 0.5) * 0.16);
+        float flatness = smoothstep(0.62, 0.90, baseN.y);
+        float openFlatMask = flatness * smoothstep(0.05, 0.55, rockMask);
 
-        // Crisp alpine snow caps on high mountain ridges when uSnowCap > 0
+        vec3 openAlb = mix(sandAlb, grassAlb, clamp(uGrassAmount * (0.72 + 0.38 * macroVar), 0.0, 1.0));
+        float openMix = clamp(max(uGrassAmount, uSandRipple) * openFlatMask, 0.0, 0.94);
+
+        // Layer 3: Triplanar Stratified Geological Cliff Rock (zero vertical stretching!)
+        vec3 rockTriAlb = sampleTriplanar(uRockAlbedo, vWorldPos, baseN, 0.052);
+        float rockLum = dot(rockTriAlb, vec3(0.30, 0.59, 0.11));
+        vec3 biomeRock = mix(uRockTintLow, uRockTintHigh, clamp(rockLum * 1.28, 0.0, 1.0));
+        vec3 rockAlb = toLinear(biomeRock) * (0.60 + 0.78 * rockLum) * (0.88 + 0.24 * macroVar);
+        vec3 Nrock = sampleTriplanarNormal(uRockNormal, vWorldPos, baseN, 0.052, 1.35);
+
+        // Blend Road -> Cliff -> Open Grass/Sand seamlessly
+        vec3 terrainAlb = mix(roadAlb, rockAlb, roadOrganic);
+        terrainAlb = mix(terrainAlb, openAlb, openMix);
+
+        // Darken narrow road shoulder crease subtly
+        float edgeWear = smoothstep(0.18, 0.50, rockMask) * (1.0 - smoothstep(0.50, 0.85, rockMask));
+        terrainAlb *= (1.0 - edgeWear * 0.10);
+
+        albedo = terrainAlb * microGrain;
+
+        vec3 Nground = mix(Nroad, Nrock, roadOrganic);
+        N = normalize(mix(Nground, Ndet, openMix));
+        roughness = mix(clamp(roadRgh - trackWear * 0.12, 0.42, 0.96), mix(0.88, 0.92, openMix), roadOrganic);
+
+        // Natural moss/sand dusting on exposed rock ledges
+        float ledgeDust = smoothstep(0.68, 0.94, baseN.y) * rockOrganic * (1.0 - openMix) * (0.45 + 0.55 * macroVar);
+        albedo = mix(albedo, toLinear(uLedgeDustColor) * (0.86 + 0.28 * macroVar), ledgeDust * 0.30);
+
+        // Crisp high-altitude Alpine snow caps (with subtle crystalline sparkle)
         if (uSnowCap > 0.01) {
             float snowH = smoothstep(13.0, 28.0, vWorldPos.y);
-            float snowSlope = smoothstep(0.30, 0.70, baseN.y);
-            float snowMask = snowH * snowSlope * rockMask * uSnowCap;
+            float snowSlope = smoothstep(0.32, 0.72, baseN.y);
+            snowMask = snowH * snowSlope * rockMask * uSnowCap;
             albedo = mix(albedo, toLinear(vec3(0.95, 0.97, 1.0)), snowMask);
-            roughness = mix(roughness, 0.46, snowMask);
+            roughness = mix(roughness, 0.42, snowMask);
         }
     }
 
-    // Wet shoreline darkening + crisp specular mud glints near oasis/ocean!
+    // Wet shoreline darkening + crisp specular mud sheen near oasis/coastal water
     float waterDepth = max(uWaterY - vWorldPos.y, 0.0);
     float wetMask = 1.0 - smoothstep(-0.05, 1.05, vWorldPos.y - uWaterY);
     if (!isProp) {
@@ -467,21 +572,37 @@ void main() {
 
     float shadow = sampleShadowPCF(uShadowMap, vLightSpacePos, baseN, L);
 
-    vec3 sunRadiance = uSunColor * 3.05;
+    // Real-time soft ground contact shadow AO beneath all 12 vehicles (anchors every car solidly!)
+    float contactAO = 1.0;
+    if (!isProp) {
+        for (int ci = 0; ci < 12; ci++) {
+            vec3 d = vWorldPos - uCarPositions[ci];
+            if (abs(d.y) < 1.35) {
+                float r2 = (d.x * d.x + d.z * d.z) * 0.21;
+                contactAO = min(contactAO, smoothstep(0.42, 1.75, r2));
+            }
+        }
+    }
+    shadow *= mix(0.28, 1.0, contactAO);
+
+    vec3 sunRadiance = uSunColor * 3.10;
     vec3 direct = cookTorrance(N, V, L, albedo, metallic, roughness, sunRadiance) * shadow;
 
     // Subtle warm sun translucency for trees & green foliage
     if (isProp) {
-        float wrap = clamp((dot(baseN, L) + 0.38) / 1.38, 0.0, 1.0);
-        direct += albedo * uSunColor * wrap * 0.24 * shadow;
+        float wrap = clamp((dot(baseN, L) + 0.40) / 1.40, 0.0, 1.0);
+        direct += albedo * uSunColor * wrap * 0.26 * shadow;
     }
 
-    // Natural sky-dome hemisphere ambient (cool sky from above, subtle ground bounce below)
+    // Natural sky-dome hemisphere ambient + cool blue shadows on Alpine snow
     float hemi = 0.5 + 0.5 * N.y;
-    vec3 skyBounce = mix(uSkyHorizon * 0.34, uSkyZenith * 0.58 + vec3(0.28, 0.32, 0.36), hemi);
-    vec3 groundBounce = uSkyHorizon * 0.22 + vec3(0.08, 0.07, 0.06);
+    vec3 skyBounce = mix(uSkyHorizon * 0.34, uSkyZenith * 0.62 + vec3(0.26, 0.30, 0.36), hemi);
+    vec3 groundBounce = uSkyHorizon * 0.20 + vec3(0.08, 0.07, 0.06);
     vec3 ambientSky = mix(groundBounce, skyBounce, hemi);
-    vec3 ambient = albedo * ambientSky * (0.76 + 0.24 * shadow);
+    if (snowMask > 0.01) {
+        ambientSky = mix(ambientSky, uSkyZenith * 0.68 + vec3(0.30, 0.40, 0.56), snowMask * 0.65);
+    }
+    vec3 ambient = albedo * ambientSky * (0.76 + 0.24 * shadow) * mix(0.42, 1.0, contactAO);
 
     vec3 R = reflect(-V, N);
     float fresnel = pow(1.0 - max(dot(N, V), 0.0), 4.0);
@@ -489,7 +610,7 @@ void main() {
 
     vec3 col = ambient + direct + envRefl;
 
-    // Projected animated Voronoi water caustics onto submerged riverbed & boulders!
+    // Projected animated Voronoi water caustics onto submerged riverbed & boulders
     if (waterDepth > 0.005 && !isProp) {
         vec2 cuv = vWorldPos.xz * 0.65;
         float c1 = causticPattern(cuv + vec2(uTime * 0.20, uTime * 0.12), uTime);
@@ -500,15 +621,14 @@ void main() {
         col = mix(col, vec3(0.06, 0.18, 0.22), clamp(waterDepth * 0.26, 0.0, 0.45));
     }
 
-    // Crystal-clear foreground & midground (zero fog up to 95m!), gentle realistic aerial perspective beyond
-    float dist = length(vWorldPos - uCamPos);
-    float fogDist = max(dist - 95.0, 0.0);
-    float fogFactor = 1.0 - exp(-fogDist * uFogDensity * (1.0 + 0.35 * uFogBoost));
-    fogFactor = clamp(fogFactor, 0.0, 0.46);
+    // Crystal-clear foreground & midground (zero fog up to 105m!), subtle atmospheric aerial perspective beyond
+    float fogDist = max(dist - 105.0, 0.0);
+    float fogFactor = 1.0 - exp(-fogDist * uFogDensity * (1.0 + 0.30 * uFogBoost));
+    fogFactor = clamp(fogFactor, 0.0, 0.42);
 
     vec3 viewDir = normalize(vWorldPos - uCamPos);
     float sunScatter = pow(max(dot(viewDir, L), 0.0), 8.0);
-    vec3 fogColor = mix(uFogColor, uFogSunColor, sunScatter * 0.38);
+    vec3 fogColor = mix(uFogColor, uFogSunColor, sunScatter * 0.35);
     col = mix(col, fogColor, fogFactor);
 
     fragColor = vec4(col, 1.0);
@@ -516,7 +636,8 @@ void main() {
 """
 
     /**
-     * 3. Realistic Oasis Water Surface: animated ripples, crisp Fresnel sky reflections, caustics & shoreline foam.
+     * 3. Photorealistic 5-Wave Water Surface: crisp Fresnel sky/cloud reflection, sparkling sun glints,
+     *    Voronoi shallow caustics & organic coastal surf foam.
      */
     const val WATER_VERT = """#version 300 es
 precision highp float;
@@ -528,7 +649,7 @@ out vec3 vWorldPos;
 out vec2 vUv;
 void main() {
     vec3 p = aPos;
-    p.y += sin(p.x * 0.72 + uTime * 2.5) * 0.038 + cos(p.z * 0.60 - uTime * 2.0) * 0.032;
+    p.y += sin(p.x * 0.65 + uTime * 2.4) * 0.042 + cos(p.z * 0.58 - uTime * 1.9) * 0.035;
     vWorldPos = p;
     vUv = aUv;
     gl_Position = uViewProj * vec4(p, 1.0);
@@ -577,37 +698,46 @@ void main() {
     vec3 V = normalize(uCamPos - vWorldPos);
     vec3 L = normalize(uSunDir);
 
-    float nx = cos(vWorldPos.x * 0.95 + uTime * 2.3) * 0.075 +
-               sin(vWorldPos.z * 1.45 - uTime * 1.8) * 0.055 +
-               cos((vWorldPos.x - vWorldPos.z) * 2.8 + uTime * 3.1) * 0.025;
-    float nz = sin(vWorldPos.z * 0.90 - uTime * 2.6) * 0.075 +
-               cos(vWorldPos.x * 1.25 + uTime * 1.6) * 0.055 +
-               sin((vWorldPos.x + vWorldPos.z) * 2.5 - uTime * 2.9) * 0.025;
+    // 5-octave multi-directional Gerstner-like wave normal ripples
+    float x = vWorldPos.x;
+    float z = vWorldPos.z;
+    float nx = cos(x * 0.85 + uTime * 2.2) * 0.068 +
+               sin(z * 1.45 - uTime * 1.8) * 0.048 +
+               cos((x - z) * 2.7 + uTime * 3.0) * 0.028 +
+               sin((x * 1.8 + z * 2.4) - uTime * 3.6) * 0.018 +
+               cos((x * 4.2 - z * 3.5) + uTime * 4.5) * 0.010;
+    float nz = sin(z * 0.80 - uTime * 2.4) * 0.068 +
+               cos(x * 1.30 + uTime * 1.7) * 0.048 +
+               sin((x + z) * 2.4 - uTime * 2.8) * 0.028 +
+               cos((z * 1.9 - x * 2.2) + uTime * 3.4) * 0.018 +
+               sin((z * 4.0 + x * 3.3) - uTime * 4.2) * 0.010;
     vec3 N = normalize(vec3(nx, 1.0, nz));
 
     float cosTheta = max(dot(N, V), 0.0);
-    float fresnel = 0.02 + 0.98 * pow(1.0 - cosTheta, 5.0);
-    fresnel = clamp(fresnel * 1.05 + 0.06, 0.06, 0.88);
+    float fresnel = clamp(0.02 + 0.98 * pow(1.0 - cosTheta, 5.0) + 0.05, 0.05, 0.92);
 
     vec3 R = reflect(-V, N);
     vec3 reflSky = envSkyColor(R, L, uSkyHorizon, uSkyZenith);
-    float spec = pow(max(dot(R, L), 0.0), 260.0) * 4.5;
+    // Razor-sharp sun sparkles across wave crests!
+    float specMain = pow(max(dot(R, L), 0.0), 340.0) * 5.6;
+    float specSparkle = pow(max(dot(R, L), 0.0), 48.0) * 0.45;
 
     float c = caustic(vWorldPos.xz * 0.62 + vec2(uTime * 0.16, -uTime * 0.13), uTime);
-    vec3 causticTint = mix(vec3(0.95, 1.15, 1.18), uWaterTint * 2.4 + vec3(0.3), 0.35);
-    vec3 col = mix(uWaterTint, reflSky, fresnel) + causticTint * (c * 0.65) + vec3(2.4, 2.3, 2.0) * spec;
+    vec3 causticTint = mix(vec3(0.95, 1.18, 1.22), uWaterTint * 2.6 + vec3(0.3), 0.32);
+    vec3 col = mix(uWaterTint, reflSky, fresnel) + causticTint * (c * 0.58) + vec3(2.4, 2.3, 2.0) * (specMain + specSparkle);
 
     float edgeDist = min(vUv.x, 1.0 - vUv.x);
-    float edgeFade = smoothstep(0.0, 0.12, edgeDist);
-    float foam = (1.0 - smoothstep(0.04, 0.16, edgeDist)) * (0.4 + 0.6 * sin(vWorldPos.z * 2.1 + uTime * 2.0));
-    col = mix(col, vec3(0.96, 0.98, 1.0), clamp(foam * 0.42, 0.0, 0.42));
+    float edgeFade = smoothstep(0.0, 0.10, edgeDist);
+    float foamNoise = 0.5 + 0.5 * sin(vWorldPos.z * 2.4 + uTime * 2.2) * cos(vWorldPos.x * 1.8 - uTime * 1.5);
+    float foam = (1.0 - smoothstep(0.03, 0.15, edgeDist)) * foamNoise;
+    col = mix(col, vec3(0.96, 0.98, 1.0), clamp(foam * 0.52, 0.0, 0.52));
 
     float dist = length(vWorldPos - uCamPos);
     float fogDist = max(dist - 105.0, 0.0);
-    float fogFactor = clamp(1.0 - exp(-fogDist * uFogDensity * (1.0 + 0.35 * uFogBoost)), 0.0, 0.42);
+    float fogFactor = clamp(1.0 - exp(-fogDist * uFogDensity * (1.0 + 0.30 * uFogBoost)), 0.0, 0.40);
     col = mix(col, uFogColor, fogFactor);
 
-    float alpha = clamp(0.42 + fresnel * 0.44 + c * 0.18, 0.0, 0.90) * edgeFade;
+    float alpha = clamp(0.46 + fresnel * 0.44 + c * 0.16 + foam * 0.25, 0.0, 0.94) * edgeFade;
     fragColor = vec4(col, alpha);
 }
 """
@@ -678,79 +808,100 @@ void main() {
     vec3 L = normalize(uSunDir);
 
     // vColor.a encodes material:
-    //  0.00 = glowing taillight lens
-    //  0.20 = muddy rubber tire
-    //  0.48 = dark matte chassis / louver / exhaust bore
-    //  0.68 = weathered chrome / steel rim / rollbar
-    //  0.85+ = painted weathered metal bodywork (receives procedural rust + dust)
+    //  0.00 = glowing lamp / roof LED / taillight cluster
+    //  0.20 = vulcanized rubber off-road tire
+    //  0.48 = dark matte ABS trim / louver / chassis / bumper
+    //  0.68 = brushed steel / anodized alloy rim / beadlock / caliper
+    //  0.75 = tinted automotive sky-mirror glass
+    //  0.85+ = metallic dual-lobe clearcoat body paint (clean micro-flake + sill dust)
     float mat = vColor.a;
     vec3 baseCol = toLinear(vColor.rgb);
 
-    // Triplanar-style weathering sample in vehicle local coordinates so patina wraps seamlessly!
-    vec2 wUv = vLocalPos.xz * 0.42 + vLocalPos.xy * 0.35;
+    // Seamless local weathering sample for metallic micro-flake & wheel-arch dust
+    vec2 wUv = vLocalPos.xz * 0.48 + vLocalPos.xy * 0.36;
     vec3 wTex = texture(uWeatherTex, wUv).rgb;
-    float rustMask = wTex.r;
     float scratch = wTex.g;
     float dustMask = wTex.b;
 
     if (mat < 0.08) {
-        // Hot emissive taillight cluster:
-        //  baseCol.r > 0.8 & g < 0.3 -> Red brake/tail lamp
-        //  baseCol.r > 0.8 & g > 0.4 & b < 0.2 -> Amber turn signal
-        //  otherwise -> White reverse lamp
-        float isBrake = (baseCol.g < 0.22) ? 1.0 : 0.0;
-        float pulse = mix(1.05, 1.85 + uBrakeGlow * 4.2, isBrake);
-        vec3 col = baseCol * pulse;
-        fragColor = vec4(col, 1.0);
+        float isBrake = (baseCol.r > 0.25 && baseCol.g < 0.20) ? 1.0 : 0.0;
+        float isAmber = (baseCol.r > 0.25 && baseCol.g >= 0.20 && baseCol.b < 0.12) ? 1.0 : 0.0;
+        float isLed   = 1.0 - max(isBrake, isAmber);
+        float pulse = mix(1.0, 2.0 + uBrakeGlow * 4.4, isBrake);
+        pulse = mix(pulse, 1.45, isAmber);
+        pulse += isLed * 1.15;
+        fragColor = vec4(baseCol * pulse, 1.0);
         return;
     }
 
     float metallic = 0.08;
-    float roughness = 0.85;
+    float roughness = 0.78;
+    float isPaint = 0.0;
+    float isGlass = 0.0;
+    float coatWeight = 0.0;
 
     if (mat > 0.80) {
-        // Rich crisp painted bodywork with subtle authentic expedition wear & lower trail dust
-        vec3 rustCol = toLinear(vec3(0.36, 0.14, 0.05));
-        float rustAmount = smoothstep(0.55, 0.90, rustMask + (1.0 - smoothstep(0.45, 0.95, vLocalPos.y)) * 0.12);
-        baseCol = mix(baseCol, rustCol, rustAmount * 0.42);
-
-        float lowerDirt = (1.0 - smoothstep(0.24, 0.72, vLocalPos.y)) * (0.38 + 0.62 * dustMask);
-        baseCol = mix(baseCol, toLinear(vec3(0.54, 0.38, 0.24)), lowerDirt * 0.34);
-
-        metallic = mix(0.58, 0.12, max(rustAmount, lowerDirt * 0.6));
-        roughness = mix(0.22, 0.82, max(rustAmount * 0.8, lowerDirt));
-        roughness = clamp(roughness + (scratch - 0.5) * 0.14, 0.16, 0.90);
+        // AAA Metallic dual-lobe clearcoat bodywork with realistic lower wheel-arch dust only
+        float lowerDirt = (1.0 - smoothstep(0.14, 0.36, vLocalPos.y)) * (0.28 + 0.72 * dustMask);
+        vec3 flakePaint = baseCol * (0.96 + 0.09 * scratch);
+        baseCol = mix(flakePaint, toLinear(vec3(0.46, 0.34, 0.23)), lowerDirt * 0.24);
+        metallic = mix(0.68, 0.14, lowerDirt * 0.75);
+        roughness = mix(0.20, 0.74, lowerDirt);
+        roughness = clamp(roughness + (scratch - 0.5) * 0.04, 0.14, 0.82);
+        isPaint = 1.0;
+        coatWeight = mix(1.0, 0.20, lowerDirt);
+    } else if (mat > 0.73) {
+        // Deep tinted obsidian glass with mirror-crisp sky & horizon reflection
+        baseCol = mix(baseCol, toLinear(vec3(0.03, 0.055, 0.065)), 0.78);
+        metallic = 0.12;
+        roughness = 0.04;
+        isGlass = 1.0;
     } else if (mat > 0.60) {
-        // Crisp brushed steel / chrome bumper / roll cage / wheel rims
-        baseCol = mix(baseCol, toLinear(vec3(0.42, 0.28, 0.16)), rustMask * 0.18);
-        metallic = 0.88 - rustMask * 0.22;
-        roughness = 0.18 + rustMask * 0.28 + (scratch - 0.5) * 0.10;
+        // Crisp brushed steel / alloy wheel rim / beadlock ring / caliper
+        baseCol = baseCol * (0.96 + 0.06 * scratch);
+        metallic = 0.90;
+        roughness = 0.17 + (scratch - 0.5) * 0.05;
     } else if (mat > 0.35) {
-        // Matte dark interior/louvers/exhaust
-        metallic = 0.38;
-        roughness = 0.64;
+        // Satin dark ABS trim, louvers, bull-bar, chassis
+        metallic = 0.26;
+        roughness = 0.56;
     } else {
-        // Realistic dark rubber tire treads with subtle trail dust
-        float treadDust = (0.35 + 0.65 * dustMask) * 0.34;
+        // Deep vulcanized off-road tire rubber with subtle tread dust
+        float treadDust = (0.22 + 0.55 * dustMask) * 0.22;
         baseCol = mix(baseCol, toLinear(vec3(0.42, 0.30, 0.20)), treadDust);
         metallic = 0.0;
-        roughness = 0.88;
+        roughness = 0.84;
     }
 
-    // Wetness sheen when driving through oasis/coastal water!
+    // Wetness sheen when driving through oasis/coastal water
     roughness = mix(roughness, roughness * 0.34, uWetness);
+    coatWeight = mix(coatWeight, 1.0, uWetness * isPaint);
 
     float shadow = mix(0.42, 1.0, sampleShadowPCF(uShadowMap, vLightSpacePos, N, L));
-    vec3 sunRadiance = uSunColor * 3.10;
+    vec3 sunRadiance = uSunColor * 3.15;
     vec3 direct = cookTorrance(N, V, L, baseCol, metallic, roughness, sunRadiance) * shadow;
 
-    // Real-biome Sky/Horizon Image-Based Specular Reflection!
+    // Image-Based Sky/Horizon Specular Reflection
     vec3 R = reflect(-V, N);
-    vec3 F0 = mix(vec3(0.04), baseCol, metallic);
+    vec3 F0 = mix(vec3(isGlass > 0.5 ? 0.095 : 0.04), baseCol, metallic);
     vec3 F = fresnelSchlick(max(dot(N, V), 0.0), F0);
-    vec3 envRefl = envSkyColor(R, L, uSkyHorizon, uSkyZenith) * F * (1.0 - roughness * 0.68);
+    float reflBoost = mix(1.0 - roughness * 0.68, 1.55, isGlass);
+    vec3 envRefl = envSkyColor(R, L, uSkyHorizon, uSkyZenith) * F * reflBoost;
 
-    // Hemisphere ambient occlusion (darker under the car & chassis, cool natural sky bounce above)
+    // Second clearcoat / glass mirror specular lobe
+    if (isPaint > 0.5 || isGlass > 0.5) {
+        vec3 H = normalize(V + L);
+        float NdotL = max(dot(N, L), 0.0);
+        float coatRough = isGlass > 0.5 ? 0.035 : 0.075;
+        float Dcc = distributionGGX(N, H, coatRough);
+        vec3 Fcc = fresnelSchlick(max(dot(H, V), 0.0), vec3(isGlass > 0.5 ? 0.09 : 0.045));
+        float ccW = isGlass > 0.5 ? 1.35 : coatWeight;
+        direct += Dcc * Fcc * sunRadiance * NdotL * 0.28 * shadow * ccW;
+        vec3 FccEnv = fresnelSchlick(max(dot(N, V), 0.0), vec3(isGlass > 0.5 ? 0.09 : 0.045));
+        envRefl += envSkyColor(R, L, uSkyHorizon, uSkyZenith) * FccEnv * 0.72 * ccW;
+    }
+
+    // Hemisphere ambient occlusion (darker under chassis, natural cool sky bounce above)
     float bodyAO = smoothstep(0.08, 0.92, vLocalPos.y);
     float hemi = 0.5 + 0.5 * N.y;
     vec3 skyAmb = uSkyZenith * 0.52 + vec3(0.28, 0.32, 0.36);
@@ -948,58 +1099,99 @@ out vec4 fragColor;
 
 $PBR_COMMON
 
+float rgbLuma(vec3 c) {
+    return dot(c, vec3(0.299, 0.587, 0.114));
+}
+
+vec3 sampleSceneFXAA(vec2 uv) {
+    vec2 t = uTexelSize;
+    vec3 rgbM  = texture(uSceneTex, uv).rgb;
+    vec3 rgbNW = texture(uSceneTex, uv + vec2(-t.x, -t.y)).rgb;
+    vec3 rgbNE = texture(uSceneTex, uv + vec2( t.x, -t.y)).rgb;
+    vec3 rgbSW = texture(uSceneTex, uv + vec2(-t.x,  t.y)).rgb;
+    vec3 rgbSE = texture(uSceneTex, uv + vec2( t.x,  t.y)).rgb;
+
+    float lumaM  = rgbLuma(acesToneMap(rgbM));
+    float lumaNW = rgbLuma(acesToneMap(rgbNW));
+    float lumaNE = rgbLuma(acesToneMap(rgbNE));
+    float lumaSW = rgbLuma(acesToneMap(rgbSW));
+    float lumaSE = rgbLuma(acesToneMap(rgbSE));
+
+    float lumaMin = min(lumaM, min(min(lumaNW, lumaNE), min(lumaSW, lumaSE)));
+    float lumaMax = max(lumaM, max(max(lumaNW, lumaNE), max(lumaSW, lumaSE)));
+    if ((lumaMax - lumaMin) < max(0.035, lumaMax * 0.12)) {
+        return rgbM;
+    }
+
+    vec2 dir;
+    dir.x = -((lumaNW + lumaNE) - (lumaSW + lumaSE));
+    dir.y =  ((lumaNW + lumaSW) - (lumaNE + lumaSE));
+    float dirReduce = max((lumaNW + lumaNE + lumaSW + lumaSE) * 0.03125, 0.0078125);
+    float rcpDirMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirReduce);
+    dir = clamp(dir * rcpDirMin, vec2(-6.0), vec2(6.0)) * t;
+
+    vec3 rgbA = 0.5 * (
+        texture(uSceneTex, uv + dir * (1.0 / 3.0 - 0.5)).rgb +
+        texture(uSceneTex, uv + dir * (2.0 / 3.0 - 0.5)).rgb
+    );
+    vec3 rgbB = rgbA * 0.5 + 0.25 * (
+        texture(uSceneTex, uv + dir * -0.5).rgb +
+        texture(uSceneTex, uv + dir *  0.5).rgb
+    );
+
+    float lumaB = rgbLuma(acesToneMap(rgbB));
+    return (lumaB < lumaMin || lumaB > lumaMax) ? rgbA : rgbB;
+}
+
 vec3 sampleBloom(vec2 uv) {
     vec3 sum = vec3(0.0);
-    vec2 offsets[8] = vec2[](
-        vec2( 2.0,  0.0), vec2(-2.0,  0.0), vec2( 0.0,  2.0), vec2( 0.0, -2.0),
-        vec2( 4.0,  3.0), vec2(-4.0,  3.0), vec2( 4.0, -3.0), vec2(-4.0, -3.0)
+    vec2 offsets[12] = vec2[](
+        vec2( 1.5,  0.0), vec2(-1.5,  0.0), vec2( 0.0,  1.5), vec2( 0.0, -1.5),
+        vec2( 2.5,  2.5), vec2(-2.5,  2.5), vec2( 2.5, -2.5), vec2(-2.5, -2.5),
+        vec2( 5.0,  1.5), vec2(-5.0, -1.5), vec2(-1.5,  5.0), vec2( 1.5, -5.0)
     );
-    for (int i = 0; i < 8; i++) {
-        vec3 s = texture(uSceneTex, uv + offsets[i] * uTexelSize * 1.5).rgb;
+    for (int i = 0; i < 12; i++) {
+        vec3 s = texture(uSceneTex, uv + offsets[i] * uTexelSize * 1.45).rgb;
         float lum = dot(s, vec3(0.2126, 0.7152, 0.0722));
-        // Only bloom true HDR lights, sun disc, taillights, nitro flames & sparkling diamonds!
-        float weight = smoothstep(1.55, 3.4, lum);
+        float weight = smoothstep(1.48, 3.25, lum);
         sum += s * weight;
     }
-    return sum / 8.0;
+    return sum / 12.0;
 }
 
 void main() {
-    // Subtle radial speed chromatic shift only when boosting hard
+    // Anti-aliased scene sample via luma-guided FXAA
     vec2 centered = vUv - vec2(0.5);
     float rDist = length(centered);
-    float ca = uBoostAmt * rDist * 0.0038;
-    vec3 col;
+    float ca = uBoostAmt * rDist * 0.0036;
+    vec3 col = sampleSceneFXAA(vUv);
     if (ca > 0.0002) {
-        col.r = texture(uSceneTex, vUv + centered * ca).r;
-        col.g = texture(uSceneTex, vUv).g;
-        col.b = texture(uSceneTex, vUv - centered * ca).b;
-    } else {
-        col = texture(uSceneTex, vUv).rgb;
+        col.r = sampleSceneFXAA(vUv + centered * ca).r;
+        col.b = sampleSceneFXAA(vUv - centered * ca).b;
     }
 
-    // Crisp unsharp-mask micro-clarity filter so foliage, rocks, ruts & plates pop sharply!
+    // Crisp unsharp-mask micro-clarity filter (0.22 preserves FXAA smooth silhouettes)
     vec3 blur4 = (
         texture(uSceneTex, vUv + vec2( uTexelSize.x, 0.0)).rgb +
         texture(uSceneTex, vUv + vec2(-uTexelSize.x, 0.0)).rgb +
         texture(uSceneTex, vUv + vec2(0.0,  uTexelSize.y)).rgb +
         texture(uSceneTex, vUv + vec2(0.0, -uTexelSize.y)).rgb
     ) * 0.25;
-    col = max(col + (col - blur4) * 0.26, vec3(0.0));
+    col = max(col + (col - blur4) * 0.22, vec3(0.0));
 
-    // Restrained crisp HDR bloom
+    // Smooth 12-tap HDR bloom
     vec3 bloom = sampleBloom(vUv);
-    col += bloom * (0.15 + 0.12 * uBoostAmt);
+    col += bloom * (0.14 + 0.12 * uBoostAmt);
 
     // Clean daylight exposure + ACES Filmic curve
     col *= 1.06;
     col = acesToneMap(col);
 
-    // Subtle natural vibrance boost so real greens, blues, ochres & reds feel crisp and alive
+    // Natural vibrance boost so foliage greens, skies, ochres & bodywork feel crisp and alive
     float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
     col = clamp(mix(vec3(luma), col, 1.16), 0.0, 1.0);
 
-    // Light subtle cinema vignette (keeps bright clear edges)
+    // Subtle optical vignette
     float vig = 1.0 - smoothstep(0.58, 1.24, rDist * (1.0 + uSpeedNorm * 0.08));
     col *= mix(0.88, 1.0, vig);
 

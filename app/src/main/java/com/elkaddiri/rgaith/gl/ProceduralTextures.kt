@@ -95,9 +95,11 @@ object ProceduralTextures {
 
     data class RoadTextures(val albedo: Int, val normal: Int, val roughness: Int)
     data class RockTextures(val albedo: Int, val normal: Int)
+    data class DetailTextures(val albedo: Int, val normal: Int)
 
     /**
-     * Generates matched cracked desert mud road PBR texture set (albedo + normal + roughness).
+     * Generates photorealistic compacted rally dirt & gravel track PBR textures (albedo + normal + roughness):
+     * fine multi-octave aggregate, worn dual-tire chevron ruts, loose pebbles & dry earth fractures.
      */
     fun createRoadTextures(size: Int = 512): RoadTextures {
         val albedo = ByteArray(size * size * 4)
@@ -109,60 +111,51 @@ object ProceduralTextures {
             for (x in 0 until size) {
                 val u = x.toFloat() / size
 
-                // Slight organic warp so Voronoi cracks look natural rather than geometric
-                val wx = u + (tileableFbm(u, v, 4, 3) - 0.5f) * 0.045f
-                val wy = v + (tileableFbm(u + 0.31f, v + 0.17f, 4, 3) - 0.5f) * 0.045f
+                val macro = tileableFbm(u, v, 6, 4)
+                val med = tileableFbm(u + 0.19f, v + 0.37f, 16, 4)
+                val grit = tileableNoise(u, v, 64)
+                val microGrit = tileableNoise(u + 0.11f, v + 0.23f, 128)
 
-                // Primary big mud plates + secondary fine cracks
-                val v1 = tileableVoronoi(wx, wy, 7)
-                val v2 = tileableVoronoi(wx + 0.13f, wy + 0.29f, 16)
-                val edge1 = v1.f2 - v1.f1
-                val edge2 = v2.f2 - v2.f1
+                // Fine loose stones/pebbles instead of oversized geometric tiles
+                val stones = tileableVoronoi(u + (macro - 0.5f) * 0.03f, v + (macro - 0.5f) * 0.03f, 24)
+                val stoneCrevice = MathUtil.smoothstep(0.015f, 0.095f, stones.f2 - stones.f1)
+                val pebbleBump = if (stones.f1 < 0.22f && stones.cellId > 0.62f) {
+                    (1f - stones.f1 / 0.22f) * 0.22f
+                } else 0f
 
-                val crack1 = MathUtil.smoothstep(0.015f, 0.085f, edge1)
-                val crack2 = MathUtil.smoothstep(0.010f, 0.060f, edge2)
-                val plateBevel = MathUtil.lerp(0.62f, 1.0f, crack1) * MathUtil.lerp(0.84f, 1.0f, crack2)
-
-                // Subtle tire ruts running longitudinally along the road
-                val rutL = MathUtil.smoothstep(0.14f, 0.0f, abs(u - 0.30f))
-                val rutR = MathUtil.smoothstep(0.14f, 0.0f, abs(u - 0.70f))
+                // Compacted twin off-road tire ruts with knobby chevron tread pattern
+                val rutL = MathUtil.smoothstep(0.115f, 0.0f, abs(u - 0.34f))
+                val rutR = MathUtil.smoothstep(0.115f, 0.0f, abs(u - 0.66f))
                 val rutMask = max(rutL, rutR)
-                val tread = sin(v * 2f * PI.toFloat() * 44f) * 0.5f + 0.5f
+                val chevron = sin((v * 38f + abs(u - 0.5f) * 18f) * 2f * PI.toFloat()) * 0.5f + 0.5f
+                val trackShoulder = MathUtil.smoothstep(0.16f, 0.10f, abs(u - 0.34f)) * (1f - rutL) +
+                    MathUtil.smoothstep(0.16f, 0.10f, abs(u - 0.66f)) * (1f - rutR)
 
-                val grit = tileableFbm(u, v, 16, 4)
-                val fineSand = tileableNoise(u, v, 64)
-                val plateTone = 0.90f + (v1.cellId - 0.5f) * 0.16f
-
-                // Height map for sharp crack bevels and compacted tire tracks
-                val h = plateBevel * 0.72f + grit * 0.16f + fineSand * 0.06f - rutMask * (0.14f - tread * 0.03f)
+                val h = macro * 0.28f + med * 0.30f + grit * 0.16f + microGrit * 0.08f +
+                    stoneCrevice * 0.10f + pebbleBump - rutMask * (0.16f - chevron * 0.045f) + trackShoulder * 0.06f
                 heights[y * size + x] = h
 
-                // Neutral high-contrast albedo so biome vertex colors stay 100% authentic (no orange washout!)
-                val baseVal = (0.86f * plateTone + (grit - 0.5f) * 0.20f) *
-                    MathUtil.lerp(0.32f, 1.04f, crack1) * MathUtil.lerp(0.70f, 1.0f, crack2)
-                var r = baseVal * 1.01f
-                var g = baseVal * 1.00f
-                var b = baseVal * 0.98f
-
-                // Darken compacted tire ruts slightly for realistic driven-on road definition
-                r = MathUtil.lerp(r, r * 0.78f, rutMask * 0.65f)
-                g = MathUtil.lerp(g, g * 0.78f, rutMask * 0.65f)
-                b = MathUtil.lerp(b, b * 0.79f, rutMask * 0.65f)
-
-                // Crisp micro pebbles with bright tops & dark crevices
-                if (fineSand > 0.85f && crack1 > 0.30f) {
-                    val pebble = if (fineSand > 0.93f) 1.12f else 0.66f
-                    r *= pebble; g *= pebble; b *= pebble
+                // Neutral mineral luminance so every biome displays authentic gravel/sand/earth tones
+                var tone = 0.72f + (macro - 0.5f) * 0.20f + (med - 0.5f) * 0.18f + (grit - 0.5f) * 0.14f + (microGrit - 0.5f) * 0.08f
+                tone *= MathUtil.lerp(0.76f, 1.03f, stoneCrevice)
+                tone = MathUtil.lerp(tone, tone * 0.79f + chevron * 0.04f, rutMask * 0.68f)
+                tone = MathUtil.lerp(tone, tone * 1.09f, (trackShoulder * 0.35f).coerceAtMost(0.4f))
+                if (pebbleBump > 0.08f) {
+                    val pTone = 0.82f + (stones.cellId - 0.6f) * 0.55f
+                    tone *= pTone
                 }
 
+                val r = MathUtil.clamp(tone * 1.01f, 0f, 1f)
+                val g = MathUtil.clamp(tone * 1.00f, 0f, 1f)
+                val b = MathUtil.clamp(tone * 0.98f, 0f, 1f)
+
                 val idx = (y * size + x) * 4
-                albedo[idx] = (MathUtil.clamp(r, 0f, 1f) * 255).toInt().toByte()
-                albedo[idx + 1] = (MathUtil.clamp(g, 0f, 1f) * 255).toInt().toByte()
-                albedo[idx + 2] = (MathUtil.clamp(b, 0f, 1f) * 255).toInt().toByte()
+                albedo[idx] = (r * 255).toInt().toByte()
+                albedo[idx + 1] = (g * 255).toInt().toByte()
+                albedo[idx + 2] = (b * 255).toInt().toByte()
                 albedo[idx + 3] = 255.toByte()
 
-                // Roughness: hard packed plates slightly smoother (~0.60), cracks matte (0.96), ruts compacted (0.48)
-                val rg = MathUtil.clamp(MathUtil.lerp(0.96f, 0.62f, crack1) - rutMask * 0.14f + (grit - 0.5f) * 0.16f, 0.35f, 0.98f)
+                val rg = MathUtil.clamp(0.86f - rutMask * 0.24f + (med - 0.5f) * 0.18f - pebbleBump * 0.3f, 0.38f, 0.96f)
                 val rgB = (rg * 255).toInt().toByte()
                 rough[idx] = rgB; rough[idx + 1] = rgB; rough[idx + 2] = rgB; rough[idx + 3] = 255.toByte()
             }
@@ -170,13 +163,14 @@ object ProceduralTextures {
 
         return RoadTextures(
             albedo = uploadRGBA(size, size, albedo, isSrgb = false),
-            normal = uploadRGBA(size, size, heightsToNormals(size, heights, 8.8f), isSrgb = false),
+            normal = uploadRGBA(size, size, heightsToNormals(size, heights, 11.5f), isSrgb = false),
             roughness = uploadRGBA(size, size, rough, isSrgb = false)
         )
     }
 
     /**
-     * Generates matched stratified desert canyon sandstone textures (albedo + normal).
+     * Generates neutral stratified geological rock textures (albedo + crisp fracture normal map)
+     * so every biome (sandstone, Atlas granite, mossy stone, dark volcanic basalt) shades naturally.
      */
     fun createRockTextures(size: Int = 512): RockTextures {
         val albedo = ByteArray(size * size * 4)
@@ -187,52 +181,93 @@ object ProceduralTextures {
             for (x in 0 until size) {
                 val u = x.toFloat() / size
 
-                val warp = (tileableFbm(u, v, 4, 3) - 0.5f) * 0.08f
-                val bandCoord = v + warp * 0.65f
-                val strata1 = 0.5f + 0.5f * sin(bandCoord * 2f * PI.toFloat() * 7f)
-                val strata2 = 0.5f + 0.5f * sin(bandCoord * 2f * PI.toFloat() * 19f + 1.2f)
-                val strataStep = MathUtil.smoothstep(0.2f, 0.8f, strata1) * 0.7f + strata2 * 0.3f
+                val warp = (tileableFbm(u, v, 4, 4) - 0.5f) * 0.10f
+                val bandCoord = v + warp * 0.72f
+                val strata1 = 0.5f + 0.5f * sin(bandCoord * 2f * PI.toFloat() * 8f)
+                val strata2 = 0.5f + 0.5f * sin(bandCoord * 2f * PI.toFloat() * 23f + 1.2f)
+                val strataStep = MathUtil.smoothstep(0.18f, 0.82f, strata1) * 0.68f + strata2 * 0.32f
 
-                val vor = tileableVoronoi(u + warp, v + warp * 0.5f, 10)
-                val crackEdge = MathUtil.smoothstep(0.012f, 0.075f, vor.f2 - vor.f1)
-                val vertErosion = tileableFbm(u * 2f - floor(u * 2f), v * 0.5f, 8, 3)
-                val chip = tileableFbm(u, v, 16, 4)
+                val vor = tileableVoronoi(u + warp, v + warp * 0.45f, 12)
+                val crackEdge = MathUtil.smoothstep(0.010f, 0.070f, vor.f2 - vor.f1)
+                val vertErosion = tileableFbm(u * 2f - floor(u * 2f), v * 0.5f, 8, 4)
+                val chip = tileableFbm(u, v, 24, 4)
+                val microGrain = tileableNoise(u, v, 96)
 
-                // Stepped sandstone rock height
-                val h = strataStep * 0.48f + crackEdge * 0.32f + chip * 0.16f + vertErosion * 0.08f
+                val h = strataStep * 0.44f + crackEdge * 0.32f + chip * 0.15f + vertErosion * 0.08f + microGrain * 0.05f
                 heights[y * size + x] = h
 
-                // Natural red-ochre / sienna / burnt terracotta sandstone palette
-                var r = MathUtil.lerp(0.42f, 0.80f, strataStep)
-                var g = MathUtil.lerp(0.16f, 0.41f, strataStep)
-                var b = MathUtil.lerp(0.09f, 0.23f, strataStep)
-
-                // Subtle darker iron-oxide bands & pale wind-blown sand ledges
-                val oxideBand = MathUtil.smoothstep(0.75f, 0.95f, abs(sin(bandCoord * 2f * PI.toFloat() * 11f)))
-                r = MathUtil.lerp(r, 0.30f, oxideBand * 0.45f)
-                g = MathUtil.lerp(g, 0.12f, oxideBand * 0.45f)
-                b = MathUtil.lerp(b, 0.07f, oxideBand * 0.45f)
-
-                val ao = MathUtil.lerp(0.32f, 1.0f, crackEdge) * (0.82f + 0.32f * chip)
-                r *= ao; g *= ao; b *= ao
+                // Neutral geological rock luminance with strata seams & dark fracture cavity AO
+                var lum = MathUtil.lerp(0.46f, 0.90f, strataStep)
+                val seamBand = MathUtil.smoothstep(0.76f, 0.96f, abs(sin(bandCoord * 2f * PI.toFloat() * 13f)))
+                lum = MathUtil.lerp(lum, 0.32f, seamBand * 0.42f)
+                val ao = MathUtil.lerp(0.30f, 1.0f, crackEdge) * (0.80f + 0.30f * chip + 0.10f * microGrain)
+                lum = MathUtil.clamp(lum * ao, 0f, 1f)
 
                 val idx = (y * size + x) * 4
-                albedo[idx] = (MathUtil.clamp(r, 0f, 1f) * 255).toInt().toByte()
-                albedo[idx + 1] = (MathUtil.clamp(g, 0f, 1f) * 255).toInt().toByte()
-                albedo[idx + 2] = (MathUtil.clamp(b, 0f, 1f) * 255).toInt().toByte()
+                albedo[idx] = (lum * 255).toInt().toByte()
+                albedo[idx + 1] = (MathUtil.clamp(lum * 0.99f, 0f, 1f) * 255).toInt().toByte()
+                albedo[idx + 2] = (MathUtil.clamp(lum * 0.97f, 0f, 1f) * 255).toInt().toByte()
                 albedo[idx + 3] = 255.toByte()
             }
         }
 
         return RockTextures(
             albedo = uploadRGBA(size, size, albedo, isSrgb = false),
-            normal = uploadRGBA(size, size, heightsToNormals(size, heights, 10.0f), isSrgb = false)
+            normal = uploadRGBA(size, size, heightsToNormals(size, heights, 12.5f), isSrgb = false)
         )
     }
 
     /**
-     * Generates a realistic weathered metal patina texture (scratches, rust patches, dust splatter)
-     * multiplied/blended over vehicle vertex colors in the PBR car shader.
+     * Generates organic open-world ground detail textures:
+     *  - RGB = Natural multi-species botanical grass/turf & dry earth mosaic
+     *  - Alpha = Wind-swept crisp desert sand ripple relief
+     *  - Normal = Crisp grass/sand-ripple surface normal map
+     */
+    fun createDetailTextures(size: Int = 512): DetailTextures {
+        val albedo = ByteArray(size * size * 4)
+        val heights = FloatArray(size * size)
+
+        for (y in 0 until size) {
+            val v = y.toFloat() / size
+            for (x in 0 until size) {
+                val u = x.toFloat() / size
+
+                // Crisp wind-swept Sahara sand ripples (stored in Alpha for desert/erg/coastal blending)
+                val windWarp = (tileableFbm(u, v, 6, 3) - 0.5f) * 0.12f
+                val ripple = 0.5f + 0.5f * sin((u * 14f + v * 5f + windWarp) * 2f * PI.toFloat())
+                val sharpRipple = MathUtil.smoothstep(0.15f, 0.85f, ripple) * 0.72f + tileableNoise(u, v, 96) * 0.28f
+
+                // Rich organic turf / grass / clover / soil texture for savanna, forest, oasis, mountains
+                val patch = tileableFbm(u, v, 6, 4)
+                val blades1 = tileableFbm(u, v, 24, 3)
+                val blades2 = tileableNoise(u + 0.17f, v + 0.41f, 96)
+                val tuft = MathUtil.clamp(blades1 * 0.65f + blades2 * 0.35f, 0f, 1f)
+
+                // Soil crevices vs sunlit leaf tips
+                val soilMix = MathUtil.smoothstep(0.28f, 0.68f, patch * 0.6f + tuft * 0.4f)
+                val r = MathUtil.lerp(0.28f, 0.26f, soilMix) + tuft * 0.16f
+                val g = MathUtil.lerp(0.22f, 0.48f, soilMix) + tuft * 0.20f
+                val b = MathUtil.lerp(0.12f, 0.14f, soilMix) + tuft * 0.06f
+
+                heights[y * size + x] = sharpRipple * 0.48f + tuft * 0.42f + patch * 0.10f
+
+                val idx = (y * size + x) * 4
+                albedo[idx] = (MathUtil.clamp(r, 0f, 1f) * 255).toInt().toByte()
+                albedo[idx + 1] = (MathUtil.clamp(g, 0f, 1f) * 255).toInt().toByte()
+                albedo[idx + 2] = (MathUtil.clamp(b, 0f, 1f) * 255).toInt().toByte()
+                albedo[idx + 3] = (MathUtil.clamp(sharpRipple, 0f, 1f) * 255).toInt().toByte()
+            }
+        }
+
+        return DetailTextures(
+            albedo = uploadRGBA(size, size, albedo, isSrgb = false),
+            normal = uploadRGBA(size, size, heightsToNormals(size, heights, 9.5f), isSrgb = false)
+        )
+    }
+
+    /**
+     * Generates clean automotive metallic micro-grain + subtle lower-body trail dust splatter
+     * without heavy blotchy rust, keeping clearcoat vehicle paint sharp and showroom-grade.
      */
     fun createWeatheringTexture(size: Int = 256): Int {
         val pixels = ByteArray(size * size * 4)
@@ -240,17 +275,17 @@ object ProceduralTextures {
             val v = y.toFloat() / size
             for (x in 0 until size) {
                 val u = x.toFloat() / size
-                val rustNoise = tileableFbm(u, v, 6, 4)
-                val streaks = tileableFbm(u * 2f - floor(u * 2f), v, 8, 3)
-                val grit = tileableNoise(u, v, 32)
-                // R = rust mask, G = surface scratch/bump, B = dust/dirt factor
-                val rustMask = MathUtil.smoothstep(0.56f, 0.74f, rustNoise * 0.78f + streaks * 0.28f)
-                val scratch = MathUtil.clamp(0.42f + grit * 0.35f + streaks * 0.23f, 0f, 1f)
-                val dust = MathUtil.clamp(tileableFbm(u + 0.4f, v + 0.2f, 5, 3), 0f, 1f)
+                val wearNoise = tileableFbm(u, v, 8, 4)
+                val streaks = tileableFbm(u * 2f - floor(u * 2f), v, 10, 3)
+                val grit = tileableNoise(u, v, 48)
+                // R = subtle edge wear, G = metallic micro-flake / scratch, B = fine lower trail dust
+                val edgeWear = MathUtil.smoothstep(0.68f, 0.90f, wearNoise * 0.72f + streaks * 0.28f)
+                val microFlake = MathUtil.clamp(0.46f + grit * 0.24f + streaks * 0.14f, 0f, 1f)
+                val dust = MathUtil.clamp(tileableFbm(u + 0.4f, v + 0.2f, 8, 3) * 0.85f + grit * 0.15f, 0f, 1f)
 
                 val idx = (y * size + x) * 4
-                pixels[idx] = (rustMask * 255).toInt().toByte()
-                pixels[idx + 1] = (scratch * 255).toInt().toByte()
+                pixels[idx] = (edgeWear * 255).toInt().toByte()
+                pixels[idx + 1] = (microFlake * 255).toInt().toByte()
                 pixels[idx + 2] = (dust * 255).toInt().toByte()
                 pixels[idx + 3] = 255.toByte()
             }

@@ -91,6 +91,8 @@ class GameRenderer(
 
     private lateinit var roadTex: ProceduralTextures.RoadTextures
     private lateinit var rockTex: ProceduralTextures.RockTextures
+    private lateinit var detailTex: ProceduralTextures.DetailTextures
+    private val carShadowData = FloatArray(36)
     private var weatherTex = 0
     private var plateTex = 0
 
@@ -171,6 +173,7 @@ class GameRenderer(
         // Generate 512x512 seamless PBR procedural textures + 2234-A-9 license plate
         roadTex = ProceduralTextures.createRoadTextures(512)
         rockTex = ProceduralTextures.createRockTextures(512)
+        detailTex = ProceduralTextures.createDetailTextures(512)
         weatherTex = ProceduralTextures.createWeatheringTexture(256)
         plateTex = ProceduralTextures.createLicensePlateTexture("2234-A-9")
 
@@ -641,6 +644,23 @@ class GameRenderer(
         terrainShader.setVec3("uRockTintHigh", tr.rockTintHigh[0], tr.rockTintHigh[1], tr.rockTintHigh[2])
         terrainShader.setVec3("uLedgeDustColor", tr.ledgeDustColor[0], tr.ledgeDustColor[1], tr.ledgeDustColor[2])
         terrainShader.setFloat("uSnowCap", tr.snowCap)
+        terrainShader.setFloat("uGrassAmount", tr.grassAmount)
+        terrainShader.setFloat("uSandRipple", tr.sandRipple)
+        val carsList = engine.cars
+        for (ci in 0 until 12) {
+            val base = ci * 3
+            if (ci < carsList.size) {
+                val cp = carsList[ci].pos
+                carShadowData[base] = cp.x
+                carShadowData[base + 1] = cp.y
+                carShadowData[base + 2] = cp.z
+            } else {
+                carShadowData[base] = 0f
+                carShadowData[base + 1] = -9999f
+                carShadowData[base + 2] = 0f
+            }
+        }
+        terrainShader.setVec3Array("uCarPositions", 12, carShadowData)
         terrainShader.setFloat("uTime", engine.time)
         terrainShader.setFloat("uWaterY", currentTrack.getWaterSurfaceY())
         terrainShader.setFloat("uFogDensity", fogDensity)
@@ -662,6 +682,12 @@ class GameRenderer(
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, rockTex.normal)
         terrainShader.setInt("uRockNormal", 4)
         terrainShader.setInt("uShadowMap", 5)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE6)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, detailTex.albedo)
+        terrainShader.setInt("uDetailAlbedo", 6)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE7)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, detailTex.normal)
+        terrainShader.setInt("uDetailNormal", 7)
         terrainMesh.draw()
 
         // 2c. Sculpted PBR Weathered Vehicles & 5-spoke Knobby Off-Road Wheels (12 racers!)
@@ -846,16 +872,16 @@ class GameRenderer(
     }
 
     private fun renderShadowPass(player: CarEntity, fx: Float, fz: Float, sunDir: Vec3) {
-        val focusX = player.pos.x + fx * 15f
+        val focusX = player.pos.x + fx * 12f
         val focusY = player.pos.y
-        val focusZ = player.pos.z + fz * 15f
+        val focusZ = player.pos.z + fz * 12f
 
         val sunPosX = focusX + sunDir.x * 68f
         val sunPosY = focusY + sunDir.y * 68f
         val sunPosZ = focusZ + sunDir.z * 68f
 
         Matrix.setLookAtM(lightViewMat, 0, sunPosX, sunPosY, sunPosZ, focusX, focusY, focusZ, 0f, 1f, 0f)
-        Matrix.orthoM(lightProjMat, 0, -34f, 34f, -34f, 34f, 10f, 160f)
+        Matrix.orthoM(lightProjMat, 0, -28f, 28f, -28f, 28f, 10f, 160f)
         Matrix.multiplyMM(lightSpaceMat, 0, lightProjMat, 0, lightViewMat, 0)
 
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, shadowFbo)

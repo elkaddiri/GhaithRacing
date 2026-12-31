@@ -34,7 +34,9 @@ enum class TrackType(
     val ledgeDustColor: FloatArray,
     val sunColor: FloatArray = floatArrayOf(1.0f, 0.96f, 0.88f),
     val isOpenWorld: Boolean = false,
-    val offTrackMargin: Float = 5.5f
+    val offTrackMargin: Float = 5.5f,
+    val grassAmount: Float = 0.0f,
+    val sandRipple: Float = 0.0f
 ) {
     CANYON(
         id = "canyon",
@@ -61,7 +63,9 @@ enum class TrackType(
         ledgeDustColor = floatArrayOf(0.76f, 0.48f, 0.28f),
         sunColor = floatArrayOf(1.0f, 0.93f, 0.80f),
         isOpenWorld = false,
-        offTrackMargin = 6.5f
+        offTrackMargin = 6.5f,
+        grassAmount = 0.05f,
+        sandRipple = 0.45f
     ),
     MOUNTAINS(
         id = "mountains",
@@ -88,7 +92,9 @@ enum class TrackType(
         ledgeDustColor = floatArrayOf(0.92f, 0.95f, 0.99f),
         sunColor = floatArrayOf(1.0f, 0.98f, 0.95f),
         isOpenWorld = false,
-        offTrackMargin = 6.5f
+        offTrackMargin = 6.5f,
+        grassAmount = 0.35f,
+        sandRipple = 0.0f
     ),
     DESERT(
         id = "desert",
@@ -115,7 +121,9 @@ enum class TrackType(
         ledgeDustColor = floatArrayOf(0.92f, 0.72f, 0.42f),
         sunColor = floatArrayOf(1.0f, 0.95f, 0.82f),
         isOpenWorld = true,
-        offTrackMargin = 580f
+        offTrackMargin = 580f,
+        grassAmount = 0.0f,
+        sandRipple = 1.0f
     ),
     OFFROAD(
         id = "offroad",
@@ -142,7 +150,9 @@ enum class TrackType(
         ledgeDustColor = floatArrayOf(0.26f, 0.44f, 0.16f),
         sunColor = floatArrayOf(1.0f, 0.97f, 0.90f),
         isOpenWorld = false,
-        offTrackMargin = 20f
+        offTrackMargin = 20f,
+        grassAmount = 0.78f,
+        sandRipple = 0.0f
     ),
     COASTAL(
         id = "coastal",
@@ -169,7 +179,9 @@ enum class TrackType(
         ledgeDustColor = floatArrayOf(0.32f, 0.48f, 0.20f),
         sunColor = floatArrayOf(1.0f, 0.98f, 0.94f),
         isOpenWorld = false,
-        offTrackMargin = 24f
+        offTrackMargin = 24f,
+        grassAmount = 0.32f,
+        sandRipple = 0.55f
     ),
     SAVANNA(
         id = "savanna",
@@ -196,7 +208,9 @@ enum class TrackType(
         ledgeDustColor = floatArrayOf(0.38f, 0.54f, 0.18f),
         sunColor = floatArrayOf(1.0f, 0.96f, 0.86f),
         isOpenWorld = true,
-        offTrackMargin = 620f
+        offTrackMargin = 620f,
+        grassAmount = 0.88f,
+        sandRipple = 0.10f
     ),
     OPEN_ERG(
         id = "open_erg",
@@ -223,7 +237,9 @@ enum class TrackType(
         ledgeDustColor = floatArrayOf(0.92f, 0.66f, 0.32f),
         sunColor = floatArrayOf(1.0f, 0.93f, 0.78f),
         isOpenWorld = true,
-        offTrackMargin = 620f
+        offTrackMargin = 620f,
+        grassAmount = 0.0f,
+        sandRipple = 1.0f
     ),
     OASIS_VALLEY(
         id = "oasis",
@@ -250,7 +266,9 @@ enum class TrackType(
         ledgeDustColor = floatArrayOf(0.24f, 0.50f, 0.16f),
         sunColor = floatArrayOf(1.0f, 0.96f, 0.88f),
         isOpenWorld = true,
-        offTrackMargin = 540f
+        offTrackMargin = 540f,
+        grassAmount = 0.68f,
+        sandRipple = 0.35f
     ),
     FOREST(
         id = "forest",
@@ -277,7 +295,9 @@ enum class TrackType(
         ledgeDustColor = floatArrayOf(0.16f, 0.40f, 0.12f),
         sunColor = floatArrayOf(0.96f, 0.99f, 0.92f),
         isOpenWorld = false,
-        offTrackMargin = 18f
+        offTrackMargin = 18f,
+        grassAmount = 0.95f,
+        sandRipple = 0.0f
     ),
     VOLCANIC(
         id = "volcanic",
@@ -304,7 +324,9 @@ enum class TrackType(
         ledgeDustColor = floatArrayOf(0.78f, 0.26f, 0.08f),
         sunColor = floatArrayOf(1.0f, 0.72f, 0.48f),
         isOpenWorld = false,
-        offTrackMargin = 6.5f
+        offTrackMargin = 6.5f,
+        grassAmount = 0.0f,
+        sandRipple = 0.18f
     );
 
     fun next(): TrackType {
@@ -331,10 +353,9 @@ data class TrackSample(
 )
 
 /**
- * Closed-loop procedural 3D circuit supporting 5 rich biomes:
- *  CANYON, MOUNTAINS (Atlas), DESERT (Sahara dunes), OFFROAD (muddy trail), COASTAL (cliffs & ocean).
+ * Closed-loop procedural 3D circuit supporting 10 rich open-world & rally biomes.
  */
-class DesertTrack(val type: TrackType = TrackType.CANYON, val segmentCount: Int = 360) {
+class DesertTrack(val type: TrackType = TrackType.CANYON, val segmentCount: Int = 440) {
     val samples = ArrayList<TrackSample>(segmentCount)
     val totalLength: Float
     val halfWidthBase: Float = type.halfWidthBase
@@ -590,8 +611,8 @@ class DesertTrack(val type: TrackType = TrackType.CANYON, val segmentCount: Int 
     }
 
     /**
-     * Finds the closest track sample to any world (x, z) coordinate in 360° free roam.
-     * Fast O(N) scan over 360 points (< 0.005ms/frame).
+     * Finds the closest track sample to any world (x, z) coordinate with continuous segment interpolation
+     * so open-world terrain and suspension never experience discrete segment steps.
      */
     fun findNearestSample(x: Float, z: Float): TrackSample {
         var bestIdx = 0
@@ -606,7 +627,28 @@ class DesertTrack(val type: TrackType = TrackType.CANYON, val segmentCount: Int 
                 bestIdx = i
             }
         }
-        return samples[bestIdx]
+        val curr = samples[bestIdx]
+        val prev = samples[(bestIdx - 1 + segmentCount) % segmentCount]
+        val next = samples[(bestIdx + 1) % segmentCount]
+        val toNextX = next.center.x - curr.center.x
+        val toNextZ = next.center.z - curr.center.z
+        val len2Next = toNextX * toNextX + toNextZ * toNextZ
+        val dotNext = (x - curr.center.x) * toNextX + (z - curr.center.z) * toNextZ
+        if (dotNext >= 0f && len2Next > 1e-4f) {
+            val frac = (dotNext / len2Next).coerceIn(0f, 1f)
+            val segS = if (bestIdx == segmentCount - 1) (totalLength - curr.s) else (next.s - curr.s)
+            return sampleAtS(curr.s + segS * frac)
+        }
+        val toPrevX = prev.center.x - curr.center.x
+        val toPrevZ = prev.center.z - curr.center.z
+        val len2Prev = toPrevX * toPrevX + toPrevZ * toPrevZ
+        val dotPrev = (x - curr.center.x) * toPrevX + (z - curr.center.z) * toPrevZ
+        if (dotPrev > 0f && len2Prev > 1e-4f) {
+            val frac = (dotPrev / len2Prev).coerceIn(0f, 1f)
+            val prevS = if (bestIdx == 0) (totalLength - prev.s) else (curr.s - prev.s)
+            return sampleAtS(curr.s - prevS * frac)
+        }
+        return curr
     }
 
     /**
@@ -617,7 +659,7 @@ class DesertTrack(val type: TrackType = TrackType.CANYON, val segmentCount: Int 
     }
 
     /**
-     * Seamless continuous rolling dunes / plains height across the entire 1.5km x 1.5km open basin.
+     * Seamless continuous rolling dunes / plains height across the entire 1.8km x 1.8km open basin.
      */
     fun getOpenFloorHeight(x: Float, z: Float): Float {
         return when (type) {
@@ -665,5 +707,18 @@ class DesertTrack(val type: TrackType = TrackType.CANYON, val segmentCount: Int 
         val roadShoulderH = getGroundHeight(ns.s, lat.coerceIn(-(ns.halfWidth + 2.5f), ns.halfWidth + 2.5f))
         val blend = MathUtil.smoothstep(ns.halfWidth + 2.5f, ns.halfWidth + 46f, absLat)
         return MathUtil.lerp(roadShoulderH, floorH, blend)
+    }
+
+    /**
+     * Smooth analytic surface normal for silky terrain, hills, and dunes with zero triangle faceting.
+     */
+    fun getWorldGroundNormal(x: Float, z: Float, nearestHint: TrackSample? = null): Vec3 {
+        val eps = 1.6f
+        val ns = nearestHint ?: findNearestSample(x, z)
+        val hL = getWorldGroundHeight(x - eps, z, ns)
+        val hR = getWorldGroundHeight(x + eps, z, ns)
+        val hD = getWorldGroundHeight(x, z - eps, ns)
+        val hU = getWorldGroundHeight(x, z + eps, ns)
+        return Vec3(hL - hR, 2f * eps, hD - hU).normalized()
     }
 }
