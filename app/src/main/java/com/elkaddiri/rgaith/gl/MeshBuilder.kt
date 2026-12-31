@@ -292,7 +292,9 @@ object MeshBuilder {
     /**
      * Sky dome sphere
      */
-    fun buildSkyDome(radius: Float = 960f): GpuMesh {
+    fun buildSkyDome(radius: Float = 960f): GpuMesh = uploadInterleaved(buildSkyDomeFloats(radius), 3, listOf(3))
+
+    internal fun buildSkyDomeFloats(radius: Float = 960f): FloatArray {
         val out = FloatList(8000)
         val rings = 20
         val sectors = 28
@@ -314,15 +316,18 @@ object MeshBuilder {
                 }
             }
         }
-        return uploadInterleaved(out.toArray(), 3, listOf(3))
+        return out.toArray()
     }
 
     /**
      * Rich desert canyon terrain + towering stratified sandstone cliffs +
      * distant monument mesas + boulders + race start/finish gantry arch + trail stakes & scrub!
      */
-    fun buildCanyonTerrain(track: DesertTrack): GpuMesh {
-        val out = FloatList(420_000)
+    fun buildCanyonTerrain(track: DesertTrack): GpuMesh =
+        uploadInterleaved(buildTerrainFloats(track), 12, listOf(3, 3, 2, 4))
+
+    internal fun buildTerrainFloats(track: DesertTrack): FloatArray {
+        val out = FloatList(if (track.type.isOpenWorld) 1_150_000 else 720_000)
         val segs = track.segmentCount
         val roadInteriorFracs = floatArrayOf(-0.72f, -0.44f, -0.16f, 0.16f, 0.44f, 0.72f)
         val flankRings = floatArrayOf(0f, 2.4f, 6.8f, 15.5f, 29.0f, 48.0f, 74.0f)
@@ -469,8 +474,8 @@ object MeshBuilder {
             }
         }
 
-        // Unified 22-column monotonic cross-section (Left Flank 6..1, Left Curb 0, Road 6 interior, Right Curb 0, Right Flank 1..6)
-        val cols = 22
+        // Unified 20-column monotonic cross-section (Left Flank 6..1, Left Curb 0, Road 6 interior, Right Curb 0, Right Flank 1..6)
+        val cols = 20
         val posGrid = Array(segs) { Array(cols) { Vec3(0f, 0f, 0f) } }
         val normGrid = Array(segs) { Array(cols) { Vec3(0f, 0f, 0f) } }
         val uCols = FloatArray(cols)
@@ -809,7 +814,7 @@ object MeshBuilder {
             }
         }
 
-        return uploadInterleaved(out.toArray(), 12, listOf(3, 3, 2, 4))
+        return out.toArray()
     }
 
     private fun addTerrainPropTube(
@@ -1264,7 +1269,10 @@ object MeshBuilder {
     /**
      * Oasis shallow water surface spanning the dipped canyon river crossing.
      */
-    fun buildWaterSurface(track: DesertTrack): GpuMesh {
+    fun buildWaterSurface(track: DesertTrack): GpuMesh =
+        uploadInterleaved(buildWaterFloats(track), 5, listOf(3, 2))
+
+    internal fun buildWaterFloats(track: DesertTrack): FloatArray {
         val out = FloatList(18000)
         val wy = track.getWaterSurfaceY()
         val segs = track.segmentCount
@@ -1292,7 +1300,7 @@ object MeshBuilder {
                 out.add(s1.center.x + s1.right.x * l1a); out.add(wy); out.add(s1.center.z + s1.right.z * l1a); out.add(u0); out.add(v1)
             }
         }
-        return uploadInterleaved(out.toArray(), 5, listOf(3, 2))
+        return out.toArray()
     }
 
     /**
@@ -1305,7 +1313,9 @@ object MeshBuilder {
      *  - Front winch bull-bar bumper, classic heritage grille, round halogen headlamps & A-pillar air snorkel
      *  - Rear live axle/differential, twin rugged exhaust pipes & rear-left flagpole for tattered red flag
      */
-    fun buildPlayerCarBody(): GpuMesh {
+    fun buildPlayerCarBody(): GpuMesh = uploadInterleaved(buildPlayerCarFloats(), 10, listOf(3, 3, 4))
+
+    internal fun buildPlayerCarFloats(): FloatArray {
         val out = FloatList(58000)
 
         // Authentic classic Defender 110 palette
@@ -1546,7 +1556,7 @@ object MeshBuilder {
         pushTube(out, Vec3(0.88f, 2.22f, -2.20f), Vec3(0.90f, 3.05f, -2.24f), 0.030f, 0.024f, 6, 0.34f, 0.26f, 0.20f, 0.48f)
         pushTube(out, Vec3(0.90f, 3.05f, -2.24f), Vec3(0.92f, 3.72f, -2.32f), 0.024f, 0.018f, 6, 0.34f, 0.26f, 0.20f, 0.48f)
 
-        return uploadInterleaved(out.toArray(), 10, listOf(3, 3, 4))
+        return out.toArray()
     }
 
     /**
@@ -1554,7 +1564,9 @@ object MeshBuilder {
      * Rear plate sits screen-left (+X = +0.48) facing -Z, unobstructed by the spare wheel on screen-right (-X).
      * Winding & UVs are carefully verified so digits read left-to-right from the chase camera!
      */
-    fun buildLicensePlatesMesh(): GpuMesh {
+    fun buildLicensePlatesMesh(): GpuMesh = uploadInterleaved(buildLicensePlatesFloats(), 8, listOf(3, 3, 2))
+
+    internal fun buildLicensePlatesFloats(): FloatArray {
         val out = FloatList(120)
 
         // Rear plate (+X = screen-left when looking toward +Z from chase camera at -Z)
@@ -1580,7 +1592,7 @@ object MeshBuilder {
         out.add(fcx + fhw); out.add(fcy - fhh); out.add(fz); out.add(0f); out.add(0f); out.add(1f); out.add(1f); out.add(1f)
         out.add(fcx + fhw); out.add(fcy + fhh); out.add(fz); out.add(0f); out.add(0f); out.add(1f); out.add(1f); out.add(0f)
 
-        return uploadInterleaved(out.toArray(), 8, listOf(3, 3, 2))
+        return out.toArray()
     }
 
     /**
@@ -1592,7 +1604,10 @@ object MeshBuilder {
      *  4 = Baja Trophy Pickup Truck (crimson widebody pickup, bed roll-cage & dual rear spares)
      *  5 = Cobalt Dune Rail Buggy (open-cage sandrail, exposed rear V8, high wing spoiler)
      */
-    fun buildRivalCarBody(archetype: Int): GpuMesh {
+    fun buildRivalCarBody(archetype: Int): GpuMesh =
+        uploadInterleaved(buildRivalCarFloats(archetype), 10, listOf(3, 3, 4))
+
+    internal fun buildRivalCarFloats(archetype: Int): FloatArray {
         val out = FloatList(22000)
         val chrome = floatArrayOf(0.72f, 0.74f, 0.76f, 0.72f)
         val dark = floatArrayOf(0.11f, 0.12f, 0.13f, 0.48f)
@@ -1759,14 +1774,16 @@ object MeshBuilder {
                 pushCylinder(out, 0.60f, 0.80f, -1.86f, 0.11f, 0.06f, 10, 'z', tail[0], tail[1], tail[2], tail[3])
             }
         }
-        return uploadInterleaved(out.toArray(), 10, listOf(3, 3, 4))
+        return out.toArray()
     }
 
     /**
      * AAA Off-Road Expedition Tire & Beadlock Wheel: rounded sidewall carcass, 20 staggered lugs,
      * deep-dish gunmetal 5-Y-spoke rim, silver beadlock ring w/ bolts, and internal brake rotor + red caliper.
      */
-    fun buildWheel(): GpuMesh {
+    fun buildWheel(): GpuMesh = uploadInterleaved(buildWheelFloats(), 10, listOf(3, 3, 4))
+
+    internal fun buildWheelFloats(): FloatArray {
         val out = FloatList(22000)
         val rubberDark = floatArrayOf(0.11f, 0.11f, 0.11f, 0.20f)
         val rubberTread = floatArrayOf(0.15f, 0.14f, 0.13f, 0.20f)
@@ -1848,13 +1865,16 @@ object MeshBuilder {
         pushCylinder(out, 0f, 0f, 0f, 0.195f, 0.18f, 16, 'x', brakeRotor[0], brakeRotor[1], brakeRotor[2], brakeRotor[3])
         pushBox(out, 0f, 0.155f, -0.115f, 0.22f, 0.095f, 0.075f, brakeCaliper[0], brakeCaliper[1], brakeCaliper[2], brakeCaliper[3])
 
-        return uploadInterleaved(out.toArray(), 10, listOf(3, 3, 4))
+        return out.toArray()
     }
 
     /**
      * Subdivided flag cloth grid anchored at (0, 0, 0) trailing along -Z.
      */
-    fun buildFlagCloth(cols: Int = 18, rows: Int = 10, width: Float = 1.72f, height: Float = 0.96f): GpuMesh {
+    fun buildFlagCloth(cols: Int = 18, rows: Int = 10, width: Float = 1.72f, height: Float = 0.96f): GpuMesh =
+        uploadInterleaved(buildFlagClothFloats(cols, rows, width, height), 5, listOf(3, 2))
+
+    internal fun buildFlagClothFloats(cols: Int = 18, rows: Int = 10, width: Float = 1.72f, height: Float = 0.96f): FloatArray {
         val out = FloatList(cols * rows * 6 * 5)
         for (r in 0 until rows) {
             val v0 = r.toFloat() / rows
@@ -1874,14 +1894,16 @@ object MeshBuilder {
                 out.add(0f); out.add(y1); out.add(z0); out.add(u0); out.add(v1)
             }
         }
-        return uploadInterleaved(out.toArray(), 5, listOf(3, 2))
+        return out.toArray()
     }
 
     /**
      * Brilliant-cut 8-sided faceted 3D diamond gem (flat facet normals for crisp crystal glints!).
      * Layout: pos(3), normal(3).
      */
-    fun buildDiamond(): GpuMesh {
+    fun buildDiamond(): GpuMesh = uploadInterleaved(buildDiamondFloats(), 6, listOf(3, 3))
+
+    internal fun buildDiamondFloats(): FloatArray {
         val out = FloatList(8 * 6 * 3 * 6)
         val sides = 8
         val tableY = 0.56f
@@ -1914,25 +1936,24 @@ object MeshBuilder {
 
         for (i in 0 until sides) {
             val j = (i + 1) % sides
-            // Top octagonal table (CCW facing +Y)
             pushFacet(tableCenter, tbl[j], tbl[i])
-            // Crown facets (table -> girdleTop)
             pushFacet(tbl[i], tbl[j], gTop[i])
             pushFacet(tbl[j], gTop[j], gTop[i])
-            // Girdle side bevel
             pushFacet(gTop[i], gTop[j], gBot[i])
             pushFacet(gTop[j], gBot[j], gBot[i])
-            // Deep pavilion tapering down to sharp culet
             pushFacet(gBot[i], gBot[j], culet)
         }
-        return uploadInterleaved(out.toArray(), 6, listOf(3, 3))
+        return out.toArray()
     }
 
     /**
      * Flat thin glowing ring placed beneath collectible diamonds for instant readability at high speed.
      * Layout: pos(3), normal(3).
      */
-    fun buildDiamondHalo(innerR: Float = 0.72f, outerR: Float = 0.96f, segs: Int = 20): GpuMesh {
+    fun buildDiamondHalo(innerR: Float = 0.72f, outerR: Float = 0.96f, segs: Int = 20): GpuMesh =
+        uploadInterleaved(buildDiamondHaloFloats(innerR, outerR, segs), 6, listOf(3, 3))
+
+    internal fun buildDiamondHaloFloats(innerR: Float = 0.72f, outerR: Float = 0.96f, segs: Int = 20): FloatArray {
         val out = FloatList(segs * 6 * 6)
         for (i in 0 until segs) {
             val a0 = (i.toFloat() / segs) * 2f * PI.toFloat()
@@ -1948,6 +1969,6 @@ object MeshBuilder {
                 out.add(0f); out.add(1f); out.add(0f)
             }
         }
-        return uploadInterleaved(out.toArray(), 6, listOf(3, 3))
+        return out.toArray()
     }
 }

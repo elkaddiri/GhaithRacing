@@ -134,7 +134,7 @@ float geometrySmith(vec3 N, vec3 V, vec3 L, float roughness) {
 }
 
 vec3 fresnelSchlick(float cosTheta, vec3 F0) {
-    return F0 + (1.0 - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
+    return F0 + (1.0 - F0) * pow(clamp(1.0 - cosTheta, 0.0001, 1.0), 5.0);
 }
 
 vec3 cookTorrance(vec3 N, vec3 V, vec3 L, vec3 albedo, float metallic, float roughness, vec3 sunRadiance) {
@@ -161,7 +161,7 @@ float sampleShadowPCF(sampler2D shadowMap, vec4 lightSpacePos, vec3 N, vec3 L) {
     }
     float bias = max(0.0018 * (1.0 - max(dot(N, L), 0.0)), 0.00050);
     vec2 texel = (vec2(1.0) / vec2(textureSize(shadowMap, 0))) * 1.45;
-    vec2 poisson[9] = vec2[](
+    const vec2 poisson[9] = vec2[9](
         vec2( 0.0000,  0.0000),
         vec2(-0.6959,  0.4571),
         vec2(-0.2033,  0.6207),
@@ -549,7 +549,7 @@ void main() {
         roughness = mix(clamp(roadRgh - trackWear * 0.12, 0.42, 0.96), mix(0.88, 0.92, openMix), roadOrganic);
 
         // Natural moss/sand dusting on exposed rock ledges
-        float ledgeDust = smoothstep(0.68, 0.94, baseN.y) * rockOrganic * (1.0 - openMix) * (0.45 + 0.55 * macroVar);
+        float ledgeDust = smoothstep(0.68, 0.94, baseN.y) * roadOrganic * (1.0 - openMix) * (0.45 + 0.55 * macroVar);
         albedo = mix(albedo, toLinear(uLedgeDustColor) * (0.86 + 0.28 * macroVar), ledgeDust * 0.30);
 
         // Crisp high-altitude Alpine snow caps (with subtle crystalline sparkle)
@@ -1145,7 +1145,7 @@ vec3 sampleSceneFXAA(vec2 uv) {
 
 vec3 sampleBloom(vec2 uv) {
     vec3 sum = vec3(0.0);
-    vec2 offsets[12] = vec2[](
+    const vec2 offsets[12] = vec2[12](
         vec2( 1.5,  0.0), vec2(-1.5,  0.0), vec2( 0.0,  1.5), vec2( 0.0, -1.5),
         vec2( 2.5,  2.5), vec2(-2.5,  2.5), vec2( 2.5, -2.5), vec2(-2.5, -2.5),
         vec2( 5.0,  1.5), vec2(-5.0, -1.5), vec2(-1.5,  5.0), vec2( 1.5, -5.0)
